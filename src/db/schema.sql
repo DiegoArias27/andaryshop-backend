@@ -660,8 +660,11 @@ CREATE TABLE IF NOT EXISTS app_settings (
   label_width_mm SMALLINT UNSIGNED NOT NULL DEFAULT 56,
   label_height_mm SMALLINT UNSIGNED NOT NULL DEFAULT 40,
   -- A variant at or below this stock count shows "Bajo stock" in the admin
-  -- and (see notificationScheduler.js) triggers a low-stock notification.
+  -- and (see notificationScheduler.js) triggers a low-stock notification —
+  -- only while low_stock_enabled is on; "agotado" (stock = 0) is a separate,
+  -- always-on state regardless of this switch.
   low_stock_threshold SMALLINT UNSIGNED NOT NULL DEFAULT 5,
+  low_stock_enabled TINYINT(1) NOT NULL DEFAULT 1,
   -- A product needs at least this many confirmed, non-gift units sold
   -- all-time to qualify as "Más vendido"; only the top bestseller_limit
   -- products beyond that floor actually get the badge.
