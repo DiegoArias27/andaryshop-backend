@@ -13,6 +13,7 @@ import {
   deleteProductImage,
   setProductTags,
   bulkUpdateDiscount,
+  getProductSalesCounts,
 } from '../controllers/products.controller.js'
 import {
   addVariant,
@@ -27,6 +28,7 @@ router.get('/', listProducts)
 router.patch('/bulk-discount', requireAdmin, bulkUpdateDiscount)
 router.delete('/bulk', requireAdmin, bulkDeleteProducts)
 router.get('/slug/:slug', getProductBySlug)
+router.get('/sales-counts', requireAdmin, getProductSalesCounts)
 router.get('/:id', getProductById)
 router.post('/', requireAdmin, createProduct)
 router.put('/:id', requireAdmin, updateProduct)

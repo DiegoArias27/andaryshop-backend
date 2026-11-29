@@ -62,6 +62,26 @@ async function getBestsellerProductIds() {
   return new Set(rows.map((r) => r.product_id))
 }
 
+// All-time confirmed, non-gift units sold per product — admin-only (not
+// mixed into the public listProducts response, which the storefront also
+// hits on every page load and has no use for this). Powers the "Vendidas"
+// column in Productos; unscoped by date on purpose — Ventas' own
+// Estadísticas already covers a specific range, this is "ever".
+export async function getProductSalesCounts(req, res, next) {
+  try {
+    const [rows] = await pool.query(
+      `SELECT oi.product_id, SUM(oi.quantity) AS total_sold
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       WHERE o.status = 'confirmed' AND oi.is_gift = 0 AND oi.product_id IS NOT NULL
+       GROUP BY oi.product_id`
+    )
+    res.json(rows.map((r) => ({ productId: r.product_id, sold: Number(r.total_sold) })))
+  } catch (err) {
+    next(err)
+  }
+}
+
 async function attachRelations(products) {
   if (products.length === 0) return []
 
