@@ -3,6 +3,7 @@ import {
   createOrder,
   createPosSale,
   listOrders,
+  getAllTimeStats,
   getOrder,
   getOrderByToken,
   claimOrder,
@@ -35,6 +36,7 @@ router.post('/public/:token/claim', requireCustomer, claimOrder)
 router.get('/mine', requireCustomer, listMyOrders)
 
 router.post('/pos', requireAdmin, createPosSale)
+router.get('/stats/all-time', requireAdmin, getAllTimeStats)
 router.get('/', requireAdmin, listOrders)
 router.get('/:id', requireAdmin, getOrder)
 router.put('/:id', requireAdmin, updateOrder)

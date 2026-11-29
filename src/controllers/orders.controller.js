@@ -525,6 +525,40 @@ export async function listOrders(req, res, next) {
   }
 }
 
+// All-time confirmed revenue + units sold — the Dashboard's own two extra
+// KPIs. Mirrors listOrders' summary math exactly (same orderRevenue/returns
+// adjustment), just unscoped by date/source, and only ever returns the two
+// aggregate numbers instead of every order row.
+export async function getAllTimeStats(req, res, next) {
+  try {
+    const [confirmedRows] = await pool.query("SELECT o.* FROM orders o WHERE o.status = 'confirmed'")
+    const confirmedOrders = await attachItems(confirmedRows)
+
+    const confirmedOrderIds = confirmedOrders.map((o) => o.id)
+    const returnAdjustmentByOrder = new Map()
+    if (confirmedOrderIds.length > 0) {
+      const [returnRows] = await pool.query(
+        'SELECT order_id, SUM(charged_amount - refunded_amount) AS net_diff FROM returns WHERE order_id IN (?) GROUP BY order_id',
+        [confirmedOrderIds]
+      )
+      for (const r of returnRows) returnAdjustmentByOrder.set(r.order_id, Number(r.net_diff))
+    }
+
+    const revenue = confirmedOrders.reduce(
+      (sum, o) => sum + Math.max(0, orderRevenue(o) + (returnAdjustmentByOrder.get(o.id) ?? 0)),
+      0
+    )
+    const itemsSold = confirmedOrders.reduce(
+      (sum, o) => sum + o.items.filter((i) => !i.is_gift).reduce((s, i) => s + i.quantity, 0),
+      0
+    )
+
+    res.json({ revenue, itemsSold })
+  } catch (err) {
+    next(err)
+  }
+}
+
 export async function getOrder(req, res, next) {
   try {
     const { id } = req.params
