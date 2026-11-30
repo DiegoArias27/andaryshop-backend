@@ -663,6 +663,10 @@ CREATE TABLE IF NOT EXISTS cash_cut_settings (
   minute TINYINT UNSIGNED NOT NULL DEFAULT 0,
   -- Only meaningful when frequency = 'weekly'. 0 = Sunday .. 6 = Saturday.
   weekday TINYINT UNSIGNED NULL,
+  -- Last time the automatic scheduler actually fired, independent of
+  -- whether that cut still exists — deleting a cut must not make the
+  -- scheduler think the slot was never handled and fire again right away.
+  last_auto_fired_at TIMESTAMP NULL,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT chk_cash_cut_settings_singleton CHECK (id = 1)
 ) ENGINE=InnoDB;

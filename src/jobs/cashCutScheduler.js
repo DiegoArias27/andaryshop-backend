@@ -117,10 +117,18 @@ async function checkAndRun() {
           ? mostRecentWeeklySlot(settings.hour, settings.minute ?? 0, settings.weekday ?? 0, now)
           : mostRecentDailySlot(settings.hour, settings.minute ?? 0, now)
 
+      // Two independent signals, either one enough to skip: a cash_cuts row
+      // at/after the slot (a manual cut already covered this period), OR
+      // last_auto_fired_at at/after it (the scheduler already fired for
+      // this exact slot before, even if that cut was deleted since —
+      // deleting one is for undoing a mistake, not an invitation to redo
+      // it a minute later).
       const [lastCutRows] = await connection.query('SELECT created_at FROM cash_cuts ORDER BY id DESC LIMIT 1')
       const lastCutAt = lastCutRows[0]?.created_at ?? null
       if (lastCutAt && parseDbTimestamp(lastCutAt) >= slot) return
+      if (settings.last_auto_fired_at && parseDbTimestamp(settings.last_auto_fired_at) >= slot) return
 
+      await connection.query('UPDATE cash_cut_settings SET last_auto_fired_at = NOW() WHERE id = 1')
       const cut = await runCashCut('Automático')
       const total = Number(cut.total_amount).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })
       await createNotification({
