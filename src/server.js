@@ -19,6 +19,7 @@ import wholesaleRoutes from './routes/wholesale.routes.js'
 import ordersRoutes from './routes/orders.routes.js'
 import returnsRoutes from './routes/returns.routes.js'
 import cashCutsRoutes from './routes/cashCuts.routes.js'
+import heldSalesRoutes from './routes/heldSales.routes.js'
 import settingsRoutes from './routes/settings.routes.js'
 import notificationsRoutes from './routes/notifications.routes.js'
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js'
@@ -78,6 +79,7 @@ app.use('/api/wholesale-tiers', wholesaleRoutes)
 app.use('/api/orders', ordersRoutes)
 app.use('/api/returns', returnsRoutes)
 app.use('/api/cash-cuts', cashCutsRoutes)
+app.use('/api/held-sales', heldSalesRoutes)
 app.use('/api/settings', settingsRoutes)
 app.use('/api/notifications', notificationsRoutes)
 

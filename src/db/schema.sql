@@ -640,6 +640,21 @@ CREATE TABLE IF NOT EXISTS cash_cuts (
 -- cash count step exists in this app), it's safe to generate one on a timer
 -- with nobody clicking anything. Manual cuts via the "Realizar corte"
 -- button keep working exactly as before in between automatic ones.
+-- "Poner en espera" in Punto de Venta — used to live only in sessionStorage
+-- (survived a reload, lost on closing the browser/switching devices). `data`
+-- is the whole HeldSale shape (saleLines/saleNotes/paymentMethod/
+-- totalOverride/customer/createdAt) as one JSON blob; `id` reuses the
+-- client-generated string id (timestamp + random suffix) instead of an
+-- auto-increment one, so the admin app doesn't need a round-trip just to
+-- learn the id of what it just held.
+CREATE TABLE IF NOT EXISTS held_sales (
+  id VARCHAR(40) PRIMARY KEY,
+  label VARCHAR(255) NOT NULL,
+  data JSON NOT NULL,
+  admin_email VARCHAR(190) NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS cash_cut_settings (
   id TINYINT PRIMARY KEY DEFAULT 1,
   enabled TINYINT(1) NOT NULL DEFAULT 0,
