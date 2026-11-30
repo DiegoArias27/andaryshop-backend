@@ -22,6 +22,17 @@ export const pool = mysql.createPool({
   connectionLimit: 10,
   queueLimit: 0,
   dateStrings: true,
+  // Controls how a plain JS Date object gets serialized when passed
+  // straight in as a query parameter (e.g. `new Date()` for period_to) —
+  // independent from dateStrings above, which only governs the read side.
+  // Left at mysql2's 'local' default, it formats using the SERVER
+  // PROCESS's own ambient timezone (UTC on Railway), then this session's
+  // SET time_zone = '-06:00' re-interprets that already-UTC-shaped string
+  // as if it were -06:00 wall-clock and shifts it another 6h on storage —
+  // showing up later as a period_to/created_at 6h apart that should've
+  // been seconds apart. Matching this to the session's own fixed offset
+  // makes both sides agree.
+  timezone: '-06:00',
 })
 
 pool.on('connection', (connection) => {
