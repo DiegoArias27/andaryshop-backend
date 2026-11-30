@@ -698,22 +698,18 @@ export async function confirmOrder(req, res, next) {
       }
     }
 
-    // Only ever reached for a still-'pending' order, which (unlike a POS
-    // sale, already 'confirmed' at creation) always started life at
-    // fulfillment_status 'missing' — confirming it here means payment was
-    // just received, so this is also where that moves on to 'pending'. But
-    // an admin can also advance fulfillment_status by hand before
-    // confirming (it's the pre-confirm packaging gate too, see
-    // updateFulfillmentStatus/Orders.tsx), so only bump it off 'missing' —
-    // never stomp a 'packaging'/'delivered' already picked.
+    // Reaching this point already required fulfillment_status to be
+    // 'packaging' or 'delivered' (the gate above) — confirming the sale
+    // means it's being handed over right now, so it always lands on
+    // 'delivered' too, not just whatever packaging step it was on.
     if (paymentMethod) {
       await pool.query(
-        "UPDATE orders SET status = 'confirmed', confirmed_at = NOW(), payment_method = ?, fulfillment_status = IF(fulfillment_status = 'missing', 'pending', fulfillment_status) WHERE id = ?",
+        "UPDATE orders SET status = 'confirmed', confirmed_at = NOW(), payment_method = ?, fulfillment_status = 'delivered' WHERE id = ?",
         [paymentMethod, id]
       )
     } else {
       await pool.query(
-        "UPDATE orders SET status = 'confirmed', confirmed_at = NOW(), fulfillment_status = IF(fulfillment_status = 'missing', 'pending', fulfillment_status) WHERE id = ?",
+        "UPDATE orders SET status = 'confirmed', confirmed_at = NOW(), fulfillment_status = 'delivered' WHERE id = ?",
         [id]
       )
     }
