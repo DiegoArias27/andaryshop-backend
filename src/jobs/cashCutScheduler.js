@@ -4,23 +4,73 @@ import { createNotification } from '../controllers/notifications.controller.js'
 
 const CHECK_INTERVAL_MS = 60_000
 
-/** The most recent daily hour:00 slot at or before `now`. */
-function mostRecentDailySlot(hour, now) {
-  const slot = new Date(now)
-  slot.setHours(hour, 0, 0, 0)
-  if (slot > now) slot.setDate(slot.getDate() - 1)
-  return slot
+// The shop's own timezone — `hour`/`weekday` in cash_cut_settings are what
+// the admin typed while looking at a clock in Mexico, but this scheduler
+// runs on whatever server Railway happens to host it in (typically UTC).
+// Date#setHours/getDay operate in THAT server's local zone, not the shop's,
+// so using them directly fired the cut at the wrong real-world time —
+// correct by the server's clock, several hours off from what the admin
+// actually configured. Every slot below is computed by first reading the
+// current wall-clock date/time AS OBSERVED IN this timezone, never the
+// server's ambient one.
+const SHOP_TIMEZONE = 'America/Mexico_City'
+
+function wallClockParts(date, timeZone) {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  })
+  const parts = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]))
+  return {
+    year: Number(parts.year),
+    month: Number(parts.month),
+    day: Number(parts.day),
+    hour: Number(parts.hour),
+    minute: Number(parts.minute),
+    second: Number(parts.second),
+  }
 }
 
-/** The most recent weekly weekday+hour:00 slot at or before `now`. Matches
- * JS's Date#getDay() convention (0 = Sunday .. 6 = Saturday). */
+// How far SHOP_TIMEZONE's wall clock lags UTC at this exact instant (ms,
+// positive = behind UTC) — computed fresh each call instead of a hardcoded
+// offset so DST elsewhere (not Mexico, which no longer observes it) can
+// never silently go stale.
+function shopOffsetMs(date) {
+  const p = wallClockParts(date, SHOP_TIMEZONE)
+  const asIfUTC = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+  return date.getTime() - asIfUTC
+}
+
+/** The most recent daily hour:00 slot (in SHOP_TIMEZONE) at or before `now`,
+ * returned as a real absolute instant. */
+function mostRecentDailySlot(hour, now) {
+  const offset = shopOffsetMs(now)
+  const p = wallClockParts(now, SHOP_TIMEZONE)
+  let slotMs = Date.UTC(p.year, p.month - 1, p.day, hour, 0, 0) + offset
+  if (slotMs > now.getTime()) slotMs -= 24 * 60 * 60 * 1000
+  return new Date(slotMs)
+}
+
+/** The most recent weekly weekday+hour:00 slot (in SHOP_TIMEZONE) at or
+ * before `now`. Matches JS's Date#getDay() convention (0 = Sunday .. 6 =
+ * Saturday) — SHOP_TIMEZONE's weekday, not the server's. */
 function mostRecentWeeklySlot(hour, weekday, now) {
-  const slot = new Date(now)
-  slot.setHours(hour, 0, 0, 0)
-  const diff = (slot.getDay() - weekday + 7) % 7
-  slot.setDate(slot.getDate() - diff)
-  if (slot > now) slot.setDate(slot.getDate() - 7)
-  return slot
+  const offset = shopOffsetMs(now)
+  const p = wallClockParts(now, SHOP_TIMEZONE)
+  // getUTCDay() on a plain Y-M-D (no time-of-day) reads its weekday
+  // correctly regardless of timezone — a calendar date has one weekday,
+  // full stop, there's no offset to apply to it.
+  const currentWeekday = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay()
+  const diff = (currentWeekday - weekday + 7) % 7
+  let slotMs = Date.UTC(p.year, p.month - 1, p.day, hour, 0, 0) + offset - diff * 24 * 60 * 60 * 1000
+  if (slotMs > now.getTime()) slotMs -= 7 * 24 * 60 * 60 * 1000
+  return new Date(slotMs)
 }
 
 /** Computed independent of how often this checker actually ticks — so a

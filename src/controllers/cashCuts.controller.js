@@ -121,6 +121,25 @@ export async function createCashCut(req, res, next) {
   }
 }
 
+// Only the single most recent cut can be deleted — each cut's own
+// period_from is the PREVIOUS cut's period_to (see getLastCutPeriodTo), so
+// removing anything but the last one would leave a gap/overlap in that
+// chain. Covers the real use case this exists for: undoing one just made
+// by mistake (e.g. the scheduler firing at an unexpected time).
+export async function deleteCashCut(req, res, next) {
+  try {
+    const { id } = req.params
+    const [[latest]] = await pool.query('SELECT id FROM cash_cuts ORDER BY id DESC LIMIT 1')
+    if (!latest || latest.id !== Number(id)) {
+      return res.status(400).json({ error: 'Solo se puede eliminar el corte más reciente' })
+    }
+    await pool.query('DELETE FROM cash_cuts WHERE id = ?', [id])
+    res.status(204).send()
+  } catch (err) {
+    next(err)
+  }
+}
+
 const VALID_FREQUENCIES = ['daily', 'weekly']
 
 export async function getCashCutSettings(req, res, next) {
