@@ -334,22 +334,29 @@ export async function createPosSale(req, res, next) {
 
 export async function listOrders(req, res, next) {
   try {
-    const { from, to, status, source, confirmedFrom, confirmedTo } = req.query
+    const { from, to, status, source, confirmedFrom, confirmedTo, orderId } = req.query
 
     // source (whatsapp vs pos) scopes both the visible list and the summary
     // below, same as the date range — it's which sales channel to look at,
     // not a workflow state like status.
     const where = []
     const params = []
-    // confirmedFrom/confirmedTo (exact datetimes, not just dates) reproduce
-    // a specific cash cut's own membership rule exactly — see
-    // summarizeConfirmedSales in cashCuts.controller.js, which this must
-    // match bound-for-bound so the drill-down from a cut always adds up to
-    // the same total the cut itself shows. Takes over from the day-level
-    // from/to entirely (a cut's period can start/end mid-day) — a pending
-    // or cancelled order has no confirmed_at, so it's naturally excluded,
-    // which is correct: a cut only ever concerns confirmed sales.
-    if (confirmedFrom || confirmedTo) {
+    // Jumping here from a single sale elsewhere (Devoluciones' "Venta #X" —
+    // see Returns.tsx's own orderFilter) needs that exact order regardless
+    // of which date range happens to be selected — takes over from every
+    // other filter below entirely, same as confirmedFrom/confirmedTo does.
+    if (orderId) {
+      where.push('o.id = ?')
+      params.push(orderId)
+    } else if (confirmedFrom || confirmedTo) {
+      // confirmedFrom/confirmedTo (exact datetimes, not just dates) reproduce
+      // a specific cash cut's own membership rule exactly — see
+      // summarizeConfirmedSales in cashCuts.controller.js, which this must
+      // match bound-for-bound so the drill-down from a cut always adds up to
+      // the same total the cut itself shows. Takes over from the day-level
+      // from/to entirely (a cut's period can start/end mid-day) — a pending
+      // or cancelled order has no confirmed_at, so it's naturally excluded,
+      // which is correct: a cut only ever concerns confirmed sales.
       if (confirmedFrom) { where.push('o.confirmed_at > ?'); params.push(confirmedFrom) }
       if (confirmedTo) { where.push('o.confirmed_at <= ?'); params.push(confirmedTo) }
     } else {
