@@ -121,18 +121,16 @@ export async function createCashCut(req, res, next) {
   }
 }
 
-// Only the single most recent cut can be deleted — each cut's own
-// period_from is the PREVIOUS cut's period_to (see getLastCutPeriodTo), so
-// removing anything but the last one would leave a gap/overlap in that
-// chain. Covers the real use case this exists for: undoing one just made
-// by mistake (e.g. the scheduler firing at an unexpected time).
+// Any cut can be deleted — each cut's own period_from is the PREVIOUS
+// cut's period_to (see getLastCutPeriodTo), but that chain only ever reads
+// off the single LATEST row, so removing an older one can't corrupt it.
+// Deleting the latest one specifically has a real extra effect worth
+// knowing about (its sales become "pendiente" again, since the new latest
+// row is now whatever came before it) — the admin UI's own confirm dialog
+// is what explains that distinction, not a restriction here.
 export async function deleteCashCut(req, res, next) {
   try {
     const { id } = req.params
-    const [[latest]] = await pool.query('SELECT id FROM cash_cuts ORDER BY id DESC LIMIT 1')
-    if (!latest || latest.id !== Number(id)) {
-      return res.status(400).json({ error: 'Solo se puede eliminar el corte más reciente' })
-    }
     await pool.query('DELETE FROM cash_cuts WHERE id = ?', [id])
     res.status(204).send()
   } catch (err) {
@@ -153,13 +151,16 @@ export async function getCashCutSettings(req, res, next) {
 
 export async function updateCashCutSettings(req, res, next) {
   try {
-    const { enabled, frequency, hour, weekday } = req.body
+    const { enabled, frequency, hour, minute, weekday } = req.body
 
     if (frequency !== undefined && !VALID_FREQUENCIES.includes(frequency)) {
       return res.status(400).json({ error: 'frequency inválida' })
     }
     if (hour !== undefined && (!Number.isInteger(hour) || hour < 0 || hour > 23)) {
       return res.status(400).json({ error: 'hour debe ser un entero entre 0 y 23' })
+    }
+    if (minute !== undefined && (!Number.isInteger(minute) || minute < 0 || minute > 59)) {
+      return res.status(400).json({ error: 'minute debe ser un entero entre 0 y 59' })
     }
     if (weekday !== undefined && weekday !== null && (!Number.isInteger(weekday) || weekday < 0 || weekday > 6)) {
       return res.status(400).json({ error: 'weekday debe ser un entero entre 0 y 6' })
@@ -170,6 +171,7 @@ export async function updateCashCutSettings(req, res, next) {
     if (enabled !== undefined) { fields.push('enabled = ?'); params.push(!!enabled) }
     if (frequency !== undefined) { fields.push('frequency = ?'); params.push(frequency) }
     if (hour !== undefined) { fields.push('hour = ?'); params.push(hour) }
+    if (minute !== undefined) { fields.push('minute = ?'); params.push(minute) }
     if (weekday !== undefined) { fields.push('weekday = ?'); params.push(weekday) }
 
     if (fields.length > 0) {

@@ -74,6 +74,16 @@ export async function markAllNotificationsRead(req, res, next) {
   }
 }
 
+export async function deleteNotification(req, res, next) {
+  try {
+    const { id } = req.params
+    await pool.query('DELETE FROM notifications WHERE id = ?', [id])
+    res.status(204).send()
+  } catch (err) {
+    next(err)
+  }
+}
+
 /** Shared by the stock-alert scheduler and the cash-cut scheduler — inserts
  * the notification row and fans it out as a push in one step, so a new
  * trigger point never forgets one half of it. */

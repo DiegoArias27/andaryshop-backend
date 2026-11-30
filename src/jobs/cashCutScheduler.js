@@ -58,20 +58,20 @@ function parseDbTimestamp(value) {
   return new Date(`${value.replace(' ', 'T')}-06:00`)
 }
 
-/** The most recent daily hour:00 slot (in SHOP_TIMEZONE) at or before `now`,
- * returned as a real absolute instant. */
-function mostRecentDailySlot(hour, now) {
+/** The most recent daily hour:minute slot (in SHOP_TIMEZONE) at or before
+ * `now`, returned as a real absolute instant. */
+function mostRecentDailySlot(hour, minute, now) {
   const offset = shopOffsetMs(now)
   const p = wallClockParts(now, SHOP_TIMEZONE)
-  let slotMs = Date.UTC(p.year, p.month - 1, p.day, hour, 0, 0) + offset
+  let slotMs = Date.UTC(p.year, p.month - 1, p.day, hour, minute, 0) + offset
   if (slotMs > now.getTime()) slotMs -= 24 * 60 * 60 * 1000
   return new Date(slotMs)
 }
 
-/** The most recent weekly weekday+hour:00 slot (in SHOP_TIMEZONE) at or
+/** The most recent weekly weekday+hour:minute slot (in SHOP_TIMEZONE) at or
  * before `now`. Matches JS's Date#getDay() convention (0 = Sunday .. 6 =
  * Saturday) — SHOP_TIMEZONE's weekday, not the server's. */
-function mostRecentWeeklySlot(hour, weekday, now) {
+function mostRecentWeeklySlot(hour, minute, weekday, now) {
   const offset = shopOffsetMs(now)
   const p = wallClockParts(now, SHOP_TIMEZONE)
   // getUTCDay() on a plain Y-M-D (no time-of-day) reads its weekday
@@ -79,7 +79,7 @@ function mostRecentWeeklySlot(hour, weekday, now) {
   // full stop, there's no offset to apply to it.
   const currentWeekday = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay()
   const diff = (currentWeekday - weekday + 7) % 7
-  let slotMs = Date.UTC(p.year, p.month - 1, p.day, hour, 0, 0) + offset - diff * 24 * 60 * 60 * 1000
+  let slotMs = Date.UTC(p.year, p.month - 1, p.day, hour, minute, 0) + offset - diff * 24 * 60 * 60 * 1000
   if (slotMs > now.getTime()) slotMs -= 7 * 24 * 60 * 60 * 1000
   return new Date(slotMs)
 }
@@ -98,8 +98,8 @@ async function checkAndRun() {
     const now = new Date()
     const slot =
       settings.frequency === 'weekly'
-        ? mostRecentWeeklySlot(settings.hour, settings.weekday ?? 0, now)
-        : mostRecentDailySlot(settings.hour, now)
+        ? mostRecentWeeklySlot(settings.hour, settings.minute ?? 0, settings.weekday ?? 0, now)
+        : mostRecentDailySlot(settings.hour, settings.minute ?? 0, now)
 
     const [lastCutRows] = await pool.query('SELECT created_at FROM cash_cuts ORDER BY id DESC LIMIT 1')
     const lastCutAt = lastCutRows[0]?.created_at ?? null

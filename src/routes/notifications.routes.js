@@ -6,6 +6,7 @@ import {
   listNotifications,
   markNotificationRead,
   markAllNotificationsRead,
+  deleteNotification,
 } from '../controllers/notifications.controller.js'
 import { requireAdmin } from '../middleware/auth.js'
 
@@ -17,5 +18,6 @@ router.post('/unsubscribe', requireAdmin, unsubscribe)
 router.get('/', requireAdmin, listNotifications)
 router.post('/:id/read', requireAdmin, markNotificationRead)
 router.post('/read-all', requireAdmin, markAllNotificationsRead)
+router.delete('/:id', requireAdmin, deleteNotification)
 
 export default router

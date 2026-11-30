@@ -660,6 +660,7 @@ CREATE TABLE IF NOT EXISTS cash_cut_settings (
   enabled TINYINT(1) NOT NULL DEFAULT 0,
   frequency ENUM('daily','weekly') NOT NULL DEFAULT 'daily',
   hour TINYINT UNSIGNED NOT NULL DEFAULT 22,
+  minute TINYINT UNSIGNED NOT NULL DEFAULT 0,
   -- Only meaningful when frequency = 'weekly'. 0 = Sunday .. 6 = Saturday.
   weekday TINYINT UNSIGNED NULL,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
