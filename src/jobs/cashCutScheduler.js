@@ -117,6 +117,19 @@ async function checkAndRun() {
           ? mostRecentWeeklySlot(settings.hour, settings.minute ?? 0, settings.weekday ?? 0, now)
           : mostRecentDailySlot(settings.hour, settings.minute ?? 0, now)
 
+      // This slot already passed too long ago to "catch up" — e.g. the
+      // server (or this exact feature) was down/being fixed/redeployed
+      // across the scheduled time, so the very first tick that's finally
+      // able to check this correctly would otherwise fire a cut hours (or a
+      // full day) later than configured, which reads as "it cut at a random
+      // wrong time" even though the slot math itself is correct. Simply
+      // skipping a slot this stale and waiting for the NEXT regular
+      // occurrence is a better trade-off than always firing late — a brief
+      // restart (seconds to a few minutes) is still well within this
+      // window, so normal deploys keep catching up exactly like before.
+      const GRACE_MS = 90 * 60 * 1000
+      if (now.getTime() - slot.getTime() > GRACE_MS) return
+
       // Two independent signals, either one enough to skip: a cash_cuts row
       // at/after the slot (a manual cut already covered this period), OR
       // last_auto_fired_at at/after it (the scheduler already fired for
