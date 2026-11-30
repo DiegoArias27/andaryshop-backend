@@ -47,6 +47,17 @@ function shopOffsetMs(date) {
   return date.getTime() - asIfUTC
 }
 
+// pool.js reads MySQL DATETIME/TIMESTAMP columns back as plain strings
+// ("2026-11-29 23:00:00", no offset — dateStrings: true) already in the
+// session's own fixed -06:00 (the same one every connection is SET to).
+// New Date() on a string like that gets parsed as the SERVER's ambient
+// timezone (Railway: UTC), not -06:00 — silently shifting it 6 hours off
+// from its real instant. Appending the offset explicitly is what every
+// JS engine parses unambiguously and correctly.
+function parseDbTimestamp(value) {
+  return new Date(`${value.replace(' ', 'T')}-06:00`)
+}
+
 /** The most recent daily hour:00 slot (in SHOP_TIMEZONE) at or before `now`,
  * returned as a real absolute instant. */
 function mostRecentDailySlot(hour, now) {
@@ -92,7 +103,7 @@ async function checkAndRun() {
 
     const [lastCutRows] = await pool.query('SELECT created_at FROM cash_cuts ORDER BY id DESC LIMIT 1')
     const lastCutAt = lastCutRows[0]?.created_at ?? null
-    if (lastCutAt && new Date(lastCutAt) >= slot) return
+    if (lastCutAt && parseDbTimestamp(lastCutAt) >= slot) return
 
     const cut = await runCashCut('Automático')
     const total = Number(cut.total_amount).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })
