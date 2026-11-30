@@ -88,33 +88,54 @@ function mostRecentWeeklySlot(hour, minute, weekday, now) {
  * missed tick (server restart, a slow query) still fires exactly once on
  * the next check after the slot, instead of needing to land on the exact
  * minute. Firing is gated by comparing against the last cut's own
- * timestamp, not by tracking "did we already fire this tick" in memory. */
+ * timestamp, not by tracking "did we already fire this tick" in memory.
+ *
+ * The whole check-then-insert runs under a MySQL named lock (GET_LOCK),
+ * held on one dedicated connection for the duration — Railway restarting
+ * this service mid-deploy briefly runs the old and new instance together,
+ * each with their own in-memory setInterval and each calling this
+ * immediately at startup; without a lock that spans an actual DB round
+ * trip, two instances can both read "no cut yet for this slot" before
+ * either has inserted one, and both fire. GET_LOCK is scoped to the
+ * connection that acquired it, so this must use the SAME connection for
+ * the lock and the release — a pool.query() for each could silently run
+ * on two different underlying connections. */
 async function checkAndRun() {
+  const connection = await pool.getConnection()
   try {
-    const [settingsRows] = await pool.query('SELECT * FROM cash_cut_settings WHERE id = 1')
-    const settings = settingsRows[0]
-    if (!settings || !settings.enabled) return
+    const [[lockRow]] = await connection.query("SELECT GET_LOCK('andary_cash_cut_scheduler', 0) AS acquired")
+    if (!lockRow.acquired) return // another instance is already running this exact check
 
-    const now = new Date()
-    const slot =
-      settings.frequency === 'weekly'
-        ? mostRecentWeeklySlot(settings.hour, settings.minute ?? 0, settings.weekday ?? 0, now)
-        : mostRecentDailySlot(settings.hour, settings.minute ?? 0, now)
+    try {
+      const [settingsRows] = await connection.query('SELECT * FROM cash_cut_settings WHERE id = 1')
+      const settings = settingsRows[0]
+      if (!settings || !settings.enabled) return
 
-    const [lastCutRows] = await pool.query('SELECT created_at FROM cash_cuts ORDER BY id DESC LIMIT 1')
-    const lastCutAt = lastCutRows[0]?.created_at ?? null
-    if (lastCutAt && parseDbTimestamp(lastCutAt) >= slot) return
+      const now = new Date()
+      const slot =
+        settings.frequency === 'weekly'
+          ? mostRecentWeeklySlot(settings.hour, settings.minute ?? 0, settings.weekday ?? 0, now)
+          : mostRecentDailySlot(settings.hour, settings.minute ?? 0, now)
 
-    const cut = await runCashCut('Automático')
-    const total = Number(cut.total_amount).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })
-    await createNotification({
-      type: 'cash_cut',
-      title: 'Corte de caja automático',
-      body: `Se generó el corte #${cut.id} por ${total} (${cut.sales_count} ventas).`,
-    }).catch((err) => console.error('[cashCutScheduler] notification failed', err))
-    console.log(`[cashCutScheduler] Corte automático generado (slot: ${slot.toISOString()})`)
+      const [lastCutRows] = await connection.query('SELECT created_at FROM cash_cuts ORDER BY id DESC LIMIT 1')
+      const lastCutAt = lastCutRows[0]?.created_at ?? null
+      if (lastCutAt && parseDbTimestamp(lastCutAt) >= slot) return
+
+      const cut = await runCashCut('Automático')
+      const total = Number(cut.total_amount).toLocaleString('es-MX', { style: 'currency', currency: 'MXN' })
+      await createNotification({
+        type: 'cash_cut',
+        title: 'Corte de caja automático',
+        body: `Se generó el corte #${cut.id} por ${total} (${cut.sales_count} ventas).`,
+      }).catch((err) => console.error('[cashCutScheduler] notification failed', err))
+      console.log(`[cashCutScheduler] Corte automático generado (slot: ${slot.toISOString()})`)
+    } finally {
+      await connection.query("SELECT RELEASE_LOCK('andary_cash_cut_scheduler')")
+    }
   } catch (err) {
     console.error('[cashCutScheduler] Error checking/running scheduled cut:', err)
+  } finally {
+    connection.release()
   }
 }
 
