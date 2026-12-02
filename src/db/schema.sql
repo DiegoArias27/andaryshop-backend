@@ -490,6 +490,14 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_id INT NULL,
   notes TEXT NULL,
   status ENUM('pending','confirmed','cancelled') NOT NULL DEFAULT 'pending',
+  -- Set when an admin cancels a pending order (most commonly because
+  -- confirmOrder's own stock check blocked it — see handleCancelForStock in
+  -- the admin's Orders.tsx, which pre-fills this with that exact "pide X,
+  -- hay Y" message) — shown on the customer's own tracking page instead of
+  -- a bare "Cancelado" so they know WHY without having to be told by hand.
+  -- NULL for an order that's still pending/confirmed, or one cancelled
+  -- before this field existed.
+  cancel_reason VARCHAR(500) NULL,
   -- 'whatsapp' = customer-sent order (Enviar pedido/Avisarme); 'pos' = rung
   -- up in-person from Punto de venta, already 'confirmed' the moment it's
   -- created (see createPosSale).

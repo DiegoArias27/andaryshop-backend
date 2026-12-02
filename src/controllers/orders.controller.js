@@ -20,6 +20,9 @@ function publicOrderFields(order) {
     id: order.id,
     token: order.public_token,
     status: order.status,
+    // Shown instead of a bare "Cancelado" on the tracking page when present
+    // — see cancelOrder.
+    cancelReason: order.cancel_reason,
     // The customer's own tracking page shows this (see OrderStatus.tsx) —
     // more informative than just status's pending/confirmed/cancelled.
     // Null for a POS sale, which a customer never opens this page for
@@ -793,7 +796,16 @@ export async function updateFulfillmentStatus(req, res, next) {
 export async function cancelOrder(req, res, next) {
   try {
     const { id } = req.params
-    const [result] = await pool.query("UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'", [id])
+    // Optional — most commonly the exact "Stock insuficiente — pide X, hay
+    // Y" message confirmOrder's own stock check just blocked, passed back in
+    // verbatim by the admin's "Cancelar pedido (sin stock)" follow-up (see
+    // Orders.tsx) so the customer's tracking page can show precisely why
+    // instead of a bare "Cancelado".
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.slice(0, 500) : null
+    const [result] = await pool.query(
+      "UPDATE orders SET status = 'cancelled', cancel_reason = ? WHERE id = ? AND status = 'pending'",
+      [reason, id]
+    )
     if (result.affectedRows === 0) {
       return res.status(400).json({ error: 'Solo se puede cancelar una venta pendiente' })
     }
