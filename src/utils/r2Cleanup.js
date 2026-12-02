@@ -38,16 +38,18 @@ async function isStillReferenced(url) {
  * deleted or its image is replaced, without checking first. Best-effort —
  * logs and swallows failures instead of throwing, since a stray orphaned
  * file in R2 is far less bad than losing the actual delete/update the
- * caller was doing. */
+ * caller was doing. Returns whether it actually deleted anything — existing
+ * callers all ignore this, mediaCleanupScheduler.js uses it to log how many
+ * of its orphan candidates were real. */
 export async function deleteR2ObjectByUrl(url) {
-  if (!url || typeof url !== 'string' || !url.startsWith(`${env.r2.publicUrl}/`)) return
+  if (!url || typeof url !== 'string' || !url.startsWith(`${env.r2.publicUrl}/`)) return false
   try {
-    if (await isStillReferenced(url)) return
+    if (await isStillReferenced(url)) return false
   } catch (err) {
     // If the reference check itself fails, err on the side of NOT deleting —
     // an orphaned file is recoverable, a wrongly-deleted still-in-use one isn't.
     console.error('Failed to check remaining references for', url, err)
-    return
+    return false
   }
   const key = url.slice(env.r2.publicUrl.length + 1)
   try {
@@ -55,6 +57,7 @@ export async function deleteR2ObjectByUrl(url) {
     await pool.query('DELETE FROM media_library WHERE url = ?', [url])
   } catch (err) {
     console.error('Failed to delete R2 object for', key, err)
+    return false
   }
 
   // The small catalog-thumbnail companion this upload created alongside the
@@ -71,4 +74,5 @@ export async function deleteR2ObjectByUrl(url) {
       // Nothing to clean up if it never existed.
     }
   }
+  return true
 }

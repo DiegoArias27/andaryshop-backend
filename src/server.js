@@ -25,6 +25,8 @@ import notificationsRoutes from './routes/notifications.routes.js'
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js'
 import { startCashCutScheduler } from './jobs/cashCutScheduler.js'
 import { startNotificationScheduler } from './jobs/notificationScheduler.js'
+import { startMediaCleanupScheduler } from './jobs/mediaCleanupScheduler.js'
+import { startDbBackupScheduler } from './jobs/dbBackupScheduler.js'
 
 const app = express()
 
@@ -90,4 +92,6 @@ app.listen(env.port, () => {
   console.log(`ANDARY SHOP API listening on port ${env.port}`)
   startCashCutScheduler()
   startNotificationScheduler()
+  startMediaCleanupScheduler()
+  startDbBackupScheduler()
 })
