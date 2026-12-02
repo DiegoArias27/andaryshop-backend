@@ -720,7 +720,7 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 -- their screen when the push itself fired.
 CREATE TABLE IF NOT EXISTS notifications (
   id INT AUTO_INCREMENT PRIMARY KEY,
-  type ENUM('low_stock','out_of_stock','cash_cut','whatsapp_order') NOT NULL,
+  type ENUM('low_stock','out_of_stock','cash_cut','whatsapp_order','order_updated') NOT NULL,
   title VARCHAR(190) NOT NULL,
   body VARCHAR(500) NOT NULL,
   product_id INT NULL,

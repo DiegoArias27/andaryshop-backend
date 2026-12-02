@@ -7,6 +7,7 @@ import {
   getOrder,
   getOrderByToken,
   claimOrder,
+  updateMyOrderItems,
   listMyOrders,
   updateOrder,
   updateOrderPhone,
@@ -31,6 +32,10 @@ router.get('/public/:token', getOrderByToken)
 // Logged in, but intentionally NOT requireAdmin — claiming only ever
 // touches the one order matching this exact token (see claimOrder).
 router.post('/public/:token/claim', requireCustomer, claimOrder)
+// Public too, same "holding the token is the authorization" rule — lets
+// the customer edit their own still-pending order (see OrderStatus.tsx's
+// self-service editor) without needing to be logged in at all.
+router.patch('/public/:token/items', orderRateLimit, updateMyOrderItems)
 // A real path segment before /:id below — registered first so Express
 // never mistakes "mine" for an :id.
 router.get('/mine', requireCustomer, listMyOrders)

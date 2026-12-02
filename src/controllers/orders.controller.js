@@ -203,6 +203,74 @@ export async function claimOrder(req, res, next) {
   }
 }
 
+/** Lets the person holding a /pedido/:token link edit their OWN pending
+ * order directly — no login required, same "the token itself is the
+ * authorization" rule as getOrderByToken above. Built for OrderStatus.tsx's
+ * self-service editor: quitting a line that's gone out of stock, lowering
+ * a quantity to whatever's actually left, or adding a replacement product
+ * picked from the catalog — all three are really the same operation here
+ * (send the whole new item list), same as the admin's own updateOrder.
+ * Confirming an order always sets fulfillment_status to 'delivered' in the
+ * same step (see confirmOrder) — so "pending" is already exactly "not yet
+ * delivered", nothing extra to gate on. */
+export async function updateMyOrderItems(req, res, next) {
+  try {
+    const { token } = req.params
+    const { items } = req.body
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Un pedido necesita al menos una prenda — si ya no quieres ninguna, mejor cancélalo por WhatsApp.' })
+    }
+
+    const [orderRows] = await pool.query('SELECT * FROM orders WHERE public_token = ? LIMIT 1', [token])
+    if (orderRows.length === 0) return res.status(404).json({ error: 'Pedido no encontrado' })
+    const order = orderRows[0]
+    if (order.status !== 'pending') {
+      return res.status(400).json({ error: 'Este pedido ya no se puede editar' })
+    }
+
+    // Same variant lookup createOrder already does — a replacement item
+    // added from the catalog carries productId/size/colorName, not
+    // necessarily a variantId it has no way of knowing.
+    const resolved = []
+    for (const item of items) {
+      let variantId = item.variantId ?? null
+      if (variantId == null && item.productId && item.size && item.colorName) {
+        const [variantRows] = await pool.query(
+          'SELECT id FROM product_variants WHERE product_id = ? AND size = ? AND color_name = ? LIMIT 1',
+          [item.productId, item.size, item.colorName]
+        )
+        variantId = variantRows[0]?.id ?? null
+      }
+      resolved.push({ ...item, variantId })
+    }
+
+    const withVariant = resolved
+      .filter((i) => i.variantId != null)
+      .map((i) => ({ variant_id: i.variantId, product_name: i.productName, size: i.size, color_name: i.colorName, quantity: i.quantity }))
+    const insufficient = await findInsufficientStock(withVariant)
+    if (insufficient.length > 0) {
+      const detail = insufficient
+        .map((i) => `${i.productName} (${i.size}, ${i.colorName}): pide ${i.needed}, hay ${i.available}`)
+        .join('; ')
+      return res.status(400).json({ error: `Stock insuficiente — ${detail}`, insufficient })
+    }
+
+    await replaceOrderItems(order.id, resolved)
+
+    await createNotification({
+      type: 'order_updated',
+      title: 'Pedido actualizado',
+      body: `El cliente modificó el pedido #${order.id} desde su link de seguimiento.`,
+    }).catch((err) => console.error('[updateMyOrderItems] notification failed', err))
+
+    const [rows] = await pool.query('SELECT * FROM orders WHERE id = ?', [order.id])
+    const [full] = await attachItems(rows)
+    res.json(publicOrderFields(full))
+  } catch (err) {
+    next(err)
+  }
+}
+
 /** A logged-in customer's own order history (see Account.tsx's "Mis
  * pedidos") — a guest order only shows up here once it was placed while
  * actually logged in, or claimed afterward from /pedido/:token (see
@@ -586,6 +654,69 @@ export async function getOrder(req, res, next) {
   }
 }
 
+/** Shared by updateOrder (admin) and updateMyOrderItems (the customer's own
+ * pending order, from /pedido/:token) — same client-shaped item objects
+ * either caller already builds (productId/variantId/productName/etc,
+ * camelCase), replacing the order's lines wholesale rather than trying to
+ * diff/patch individual rows. */
+async function replaceOrderItems(orderId, items) {
+  await pool.query('DELETE FROM order_items WHERE order_id = ?', [orderId])
+  for (const item of items) {
+    await pool.query(
+      `INSERT INTO order_items (order_id, product_id, variant_id, product_name, size, color_name, main_image_url, unit_price, quantity, collection_id, collection_name, discount_amount, discount_reason, is_gift, is_preorder)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        orderId,
+        item.productId ?? null,
+        item.variantId ?? null,
+        item.productName,
+        item.size ?? null,
+        item.colorName ?? null,
+        item.mainImageUrl ?? null,
+        item.unitPrice,
+        item.quantity,
+        item.collectionId ?? null,
+        item.collectionName ?? null,
+        item.discountAmount ?? 0,
+        item.discountReason ?? null,
+        !!item.isGift,
+        !!item.isPreorder,
+      ]
+    )
+  }
+}
+
+/** Shared by confirmOrder (checking the order's own already-saved items)
+ * and updateMyOrderItems (checking a customer's proposed new items BEFORE
+ * saving them) — groups by variant_id, compares against current
+ * product_variants.stock, and returns the same { productName, size,
+ * colorName, needed, available } shape confirmOrder's own error response
+ * already relied on (unchanged). Expects DB-row-shaped items (variant_id,
+ * product_name, color_name, quantity) — items without a variant_id (no
+ * matching size/color found) should already be filtered out by the caller,
+ * nothing to check them against. */
+async function findInsufficientStock(itemsWithVariant) {
+  if (itemsWithVariant.length === 0) return []
+  const [variants] = await pool.query('SELECT id, stock FROM product_variants WHERE id IN (?)', [
+    itemsWithVariant.map((i) => i.variant_id),
+  ])
+  const stockById = new Map(variants.map((v) => [v.id, v.stock]))
+  const neededByVariant = new Map()
+  for (const item of itemsWithVariant) {
+    const needed = (neededByVariant.get(item.variant_id) ?? 0) + item.quantity
+    neededByVariant.set(item.variant_id, needed)
+  }
+  const insufficient = []
+  for (const [variantId, needed] of neededByVariant) {
+    const available = stockById.get(variantId) ?? 0
+    if (needed > available) {
+      const item = itemsWithVariant.find((i) => i.variant_id === variantId)
+      insufficient.push({ productName: item.product_name, size: item.size, colorName: item.color_name, needed, available })
+    }
+  }
+  return insufficient
+}
+
 export async function updateOrder(req, res, next) {
   try {
     const { id } = req.params
@@ -607,30 +738,7 @@ export async function updateOrder(req, res, next) {
     }
 
     if (Array.isArray(items)) {
-      await pool.query('DELETE FROM order_items WHERE order_id = ?', [id])
-      for (const item of items) {
-        await pool.query(
-          `INSERT INTO order_items (order_id, product_id, variant_id, product_name, size, color_name, main_image_url, unit_price, quantity, collection_id, collection_name, discount_amount, discount_reason, is_gift, is_preorder)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            id,
-            item.productId ?? null,
-            item.variantId ?? null,
-            item.productName,
-            item.size ?? null,
-            item.colorName ?? null,
-            item.mainImageUrl ?? null,
-            item.unitPrice,
-            item.quantity,
-            item.collectionId ?? null,
-            item.collectionName ?? null,
-            item.discountAmount ?? 0,
-            item.discountReason ?? null,
-            !!item.isGift,
-            !!item.isPreorder,
-          ]
-        )
-      }
+      await replaceOrderItems(id, items)
     }
 
     const [rows] = await pool.query(
