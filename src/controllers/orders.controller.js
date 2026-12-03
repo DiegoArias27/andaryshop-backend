@@ -12,10 +12,25 @@ function generatePublicToken() {
   return randomBytes(12).toString('hex')
 }
 
+/** Which of this order's own variant_ids currently have zero stock — only
+ * meaningful for a still-pending order (nothing to deduct from yet; a
+ * confirmed order already deducted exactly what it charged for, so a LATER
+ * stock change should never retroactively change what it billed). Used to
+ * zero those lines out of the order's own "total" below — an item that
+ * can't actually be delivered shouldn't still be counted as owed. */
+async function zeroStockVariantIds(order) {
+  if (order.status !== 'pending') return new Set()
+  const variantIds = order.items.map((i) => i.variant_id).filter((id) => id != null)
+  if (variantIds.length === 0) return new Set()
+  const [rows] = await pool.query('SELECT id FROM product_variants WHERE id IN (?) AND stock <= 0', [variantIds])
+  return new Set(rows.map((r) => r.id))
+}
+
 /** Fields safe to hand back from a PUBLIC lookup (no auth at all) — strips
  * customer_id, guest_phone and any joined customer name/phone, none of
  * which the person holding the link needs or should be able to read. */
-function publicOrderFields(order) {
+async function publicOrderFields(order) {
+  const outOfStock = await zeroStockVariantIds(order)
   return {
     id: order.id,
     token: order.public_token,
@@ -45,7 +60,7 @@ function publicOrderFields(order) {
       isGift: !!i.is_gift,
       isPreorder: !!i.is_preorder,
     })),
-    total: orderRevenue(order),
+    total: orderRevenue(order, outOfStock),
   }
 }
 
@@ -75,15 +90,19 @@ async function attachItems(orders) {
 }
 
 /** (unit_price - discount_amount) * quantity, floored at 0 per unit — never
- * counts a gift line, since it was given away, not sold. */
-function itemRevenue(item) {
+ * counts a gift line, since it was given away, not sold, nor a line whose
+ * variant_id is in outOfStock (see zeroStockVariantIds — pending orders
+ * only; empty for every other caller, so confirmed-sale revenue is
+ * unaffected). */
+function itemRevenue(item, outOfStock = new Set()) {
   if (item.is_gift) return 0
+  if (outOfStock.has(item.variant_id)) return 0
   const net = Math.max(0, Number(item.unit_price) - Number(item.discount_amount))
   return net * item.quantity
 }
 
-function orderRevenue(order) {
-  const gross = order.items.reduce((sum, item) => sum + itemRevenue(item), 0)
+function orderRevenue(order, outOfStock = new Set()) {
+  const gross = order.items.reduce((sum, item) => sum + itemRevenue(item, outOfStock), 0)
   return Math.max(0, gross - Number(order.discount_amount))
 }
 
@@ -171,7 +190,7 @@ export async function getOrderByToken(req, res, next) {
     const [rows] = await pool.query('SELECT * FROM orders WHERE public_token = ? LIMIT 1', [token])
     if (rows.length === 0) return res.status(404).json({ error: 'Pedido no encontrado' })
     const [order] = await attachItems(rows)
-    res.json(publicOrderFields(order))
+    res.json(await publicOrderFields(order))
   } catch (err) {
     next(err)
   }
@@ -197,7 +216,7 @@ export async function claimOrder(req, res, next) {
     }
     const [updatedRows] = await pool.query('SELECT * FROM orders WHERE id = ?', [order.id])
     const [full] = await attachItems(updatedRows)
-    res.json(publicOrderFields(full))
+    res.json(await publicOrderFields(full))
   } catch (err) {
     next(err)
   }
@@ -265,7 +284,7 @@ export async function updateMyOrderItems(req, res, next) {
 
     const [rows] = await pool.query('SELECT * FROM orders WHERE id = ?', [order.id])
     const [full] = await attachItems(rows)
-    res.json(publicOrderFields(full))
+    res.json(await publicOrderFields(full))
   } catch (err) {
     next(err)
   }
@@ -282,7 +301,7 @@ export async function listMyOrders(req, res, next) {
       [req.customer.sub]
     )
     const orders = await attachItems(rows)
-    res.json(orders.map(publicOrderFields))
+    res.json(await Promise.all(orders.map(publicOrderFields)))
   } catch (err) {
     next(err)
   }
