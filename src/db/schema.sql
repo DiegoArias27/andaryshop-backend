@@ -698,6 +698,13 @@ CREATE TABLE IF NOT EXISTS app_settings (
   -- products beyond that floor actually get the badge.
   bestseller_min_qty SMALLINT UNSIGNED NOT NULL DEFAULT 3,
   bestseller_limit SMALLINT UNSIGNED NOT NULL DEFAULT 10,
+  -- On by default: a visitor who lands on the frontend's raw
+  -- *.up.railway.app address gets redirected to the real domain (serve.js),
+  -- same as the apex-to-www redirect — avoids duplicate-content under a
+  -- second address. Admin can flip it off from Configuración as an instant
+  -- kill switch if the real domain's DNS/certificate ever breaks, so the
+  -- Railway address stays directly usable without waiting on a deploy.
+  redirect_railway_domain TINYINT(1) NOT NULL DEFAULT 1,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT chk_app_settings_singleton CHECK (id = 1)
 ) ENGINE=InnoDB;
