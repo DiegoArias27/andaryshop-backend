@@ -603,13 +603,21 @@ export async function listOrders(req, res, next) {
   }
 }
 
-// All-time confirmed revenue + units sold — the Dashboard's own two extra
-// KPIs. Mirrors listOrders' summary math exactly (same orderRevenue/returns
-// adjustment), just unscoped by date/source, and only ever returns the two
-// aggregate numbers instead of every order row.
+// Confirmed revenue + units sold — the Dashboard's own two extra KPIs.
+// Mirrors listOrders' summary math exactly (same orderRevenue/returns
+// adjustment). All-time by default; an optional from/to (plain dates, same
+// convention as listOrders) scopes it to a period instead — the Dashboard's
+// period picker uses this to answer "this week" / "last month" / etc.
+// without a separate endpoint.
 export async function getAllTimeStats(req, res, next) {
   try {
-    const [confirmedRows] = await pool.query("SELECT o.* FROM orders o WHERE o.status = 'confirmed'")
+    const { from, to } = req.query
+    const where = ["o.status = 'confirmed'"]
+    const params = []
+    if (from) { where.push('o.confirmed_at >= ?'); params.push(`${from} 00:00:00`) }
+    if (to) { where.push('o.confirmed_at <= ?'); params.push(`${to} 23:59:59`) }
+
+    const [confirmedRows] = await pool.query(`SELECT o.* FROM orders o WHERE ${where.join(' AND ')}`, params)
     const confirmedOrders = await attachItems(confirmedRows)
 
     const confirmedOrderIds = confirmedOrders.map((o) => o.id)
