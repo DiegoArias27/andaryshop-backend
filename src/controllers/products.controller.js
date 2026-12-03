@@ -523,3 +523,35 @@ export async function bulkUpdateDiscount(req, res, next) {
     next(err)
   }
 }
+
+// Lets the admin retag a specific batch (e.g. today's shipment that was
+// created before this label existed yet) without opening each product.
+export async function bulkSetNew(req, res, next) {
+  try {
+    const { productIds, isNew } = req.body
+
+    if (!Array.isArray(productIds) || productIds.length === 0) {
+      return res.status(400).json({ error: 'productIds array is required' })
+    }
+
+    await pool.query('UPDATE products SET is_new = ? WHERE id IN (?)', [!!isNew, productIds])
+
+    const [rows] = await pool.query(`${BASE_SELECT} WHERE p.id IN (?)`, [productIds])
+    const withRelations = await attachRelations(rows)
+    res.json(withRelations)
+  } catch (err) {
+    next(err)
+  }
+}
+
+// The one-button "end of the week" action — clears the "Nuevo modelo" tag
+// off every product that still has it, instead of the admin having to find
+// and untick each one by hand.
+export async function clearAllNewTags(req, res, next) {
+  try {
+    const [result] = await pool.query('UPDATE products SET is_new = 0 WHERE is_new = 1')
+    res.json({ updated: result.affectedRows })
+  } catch (err) {
+    next(err)
+  }
+}
