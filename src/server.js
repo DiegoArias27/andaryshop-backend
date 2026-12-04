@@ -59,6 +59,10 @@ app.use(
   })
 )
 app.use(express.json())
+// Google's own hosted sign-in page POSTs the credential here as a plain
+// HTML form (application/x-www-form-urlencoded), not JSON — see
+// customers.controller.js's googleLoginCallback.
+app.use(express.urlencoded({ extended: true }))
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok' })

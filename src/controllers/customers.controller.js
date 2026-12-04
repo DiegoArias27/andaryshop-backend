@@ -22,51 +22,102 @@ function issueToken(customer) {
   )
 }
 
+/** Shared by googleLogin (the JS-callback flow, posts a JSON idToken and
+ * gets JSON back) and googleLoginCallback (the redirect flow below, which
+ * Google itself POSTs to) — both end up with the same Google ID token to
+ * verify and the same find-or-create-customer logic, they just differ in
+ * how the result gets back to the browser. Throws (with `.status` set,
+ * same convention errorHandler.js reads) instead of touching `res` itself,
+ * so each caller can respond its own way. */
+async function resolveGoogleCustomer(idToken) {
+  if (!idToken) throw Object.assign(new Error('idToken is required'), { status: 400 })
+  if (!env.google.clientId) {
+    throw Object.assign(new Error('El inicio de sesión con Google no está configurado'), { status: 503 })
+  }
+
+  const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`)
+  if (!verifyRes.ok) {
+    throw Object.assign(new Error('Token de Google inválido'), { status: 401 })
+  }
+  const payload = await verifyRes.json()
+
+  if (payload.aud !== env.google.clientId) {
+    throw Object.assign(new Error('Token de Google inválido'), { status: 401 })
+  }
+
+  const googleId = payload.sub
+  const email = payload.email ? String(payload.email).trim().toLowerCase() : null
+  const name = payload.name || email || 'Cliente'
+
+  let [rows] = await pool.query('SELECT * FROM customers WHERE google_id = ? LIMIT 1', [googleId])
+  let customer = rows[0]
+
+  if (!customer && email) {
+    ;[rows] = await pool.query('SELECT * FROM customers WHERE email = ? LIMIT 1', [email])
+    customer = rows[0]
+    if (customer) {
+      await pool.query('UPDATE customers SET google_id = ? WHERE id = ?', [googleId, customer.id])
+    }
+  }
+
+  if (!customer) {
+    const [result] = await pool.query(
+      'INSERT INTO customers (name, email, google_id) VALUES (?, ?, ?)',
+      [name, email, googleId]
+    )
+    ;[rows] = await pool.query('SELECT * FROM customers WHERE id = ?', [result.insertId])
+    customer = rows[0]
+  }
+
+  return customer
+}
+
 export async function googleLogin(req, res, next) {
   try {
-    const { idToken } = req.body
-    if (!idToken) return res.status(400).json({ error: 'idToken is required' })
-    if (!env.google.clientId) {
-      return res.status(503).json({ error: 'El inicio de sesión con Google no está configurado' })
-    }
-
-    const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`)
-    if (!verifyRes.ok) {
-      return res.status(401).json({ error: 'Token de Google inválido' })
-    }
-    const payload = await verifyRes.json()
-
-    if (payload.aud !== env.google.clientId) {
-      return res.status(401).json({ error: 'Token de Google inválido' })
-    }
-
-    const googleId = payload.sub
-    const email = payload.email ? String(payload.email).trim().toLowerCase() : null
-    const name = payload.name || email || 'Cliente'
-
-    let [rows] = await pool.query('SELECT * FROM customers WHERE google_id = ? LIMIT 1', [googleId])
-    let customer = rows[0]
-
-    if (!customer && email) {
-      ;[rows] = await pool.query('SELECT * FROM customers WHERE email = ? LIMIT 1', [email])
-      customer = rows[0]
-      if (customer) {
-        await pool.query('UPDATE customers SET google_id = ? WHERE id = ?', [googleId, customer.id])
-      }
-    }
-
-    if (!customer) {
-      const [result] = await pool.query(
-        'INSERT INTO customers (name, email, google_id) VALUES (?, ?, ?)',
-        [name, email, googleId]
-      )
-      ;[rows] = await pool.query('SELECT * FROM customers WHERE id = ?', [result.insertId])
-      customer = rows[0]
-    }
-
+    const customer = await resolveGoogleCustomer(req.body.idToken)
     res.json({ token: issueToken(customer), customer: PUBLIC_FIELDS(customer) })
   } catch (err) {
     next(err)
+  }
+}
+
+// FRONTEND_URL can be "https://andaryshop.up.railway.app,https://andaryshop.mx"
+// (comma-separated, same convention as allowedOrigins below it) — the
+// redirect back after Google's own hosted sign-in page should land on the
+// real domain, not the internal Railway one (mirrors frontend's own
+// pickSiteUrl in site-url.js).
+function pickFrontendUrl() {
+  const candidates = env.frontendUrl
+    .split(',')
+    .map((v) => v.trim().replace(/\/$/, ''))
+    .filter(Boolean)
+  const real = candidates.find((v) => {
+    try {
+      return !new URL(v).hostname.toLowerCase().endsWith('.up.railway.app')
+    } catch {
+      return false
+    }
+  })
+  return real ?? candidates[0] ?? ''
+}
+
+/** Google itself POSTs here (application/x-www-form-urlencoded, not JSON —
+ * see express.urlencoded() in server.js) after the user finishes signing
+ * in on Google's own hosted page, reached via a same-tab redirect instead
+ * of the popup/new-tab the JS-callback flow (googleLogin above) opens on
+ * mobile Safari. There's no XHR here to hand the app token back through —
+ * it goes in the redirect URL's query string instead, for
+ * GoogleLoginCallback.tsx (mounted once at the app root) to pick up,
+ * stash in localStorage, and reload from. */
+export async function googleLoginCallback(req, res) {
+  const frontendUrl = pickFrontendUrl()
+  try {
+    const customer = await resolveGoogleCustomer(req.body?.credential)
+    const token = issueToken(customer)
+    res.redirect(302, `${frontendUrl}/?googleLoginToken=${encodeURIComponent(token)}`)
+  } catch (err) {
+    console.error('[googleLoginCallback]', err)
+    res.redirect(302, `${frontendUrl}/?googleLoginError=1`)
   }
 }
 
