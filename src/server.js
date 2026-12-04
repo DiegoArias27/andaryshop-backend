@@ -4,6 +4,8 @@ import helmet from 'helmet'
 import { env } from './config/env.js'
 import authRoutes from './routes/auth.routes.js'
 import customersRoutes from './routes/customers.routes.js'
+import { googleLoginCallback } from './controllers/customers.controller.js'
+import { authRateLimit } from './middleware/rateLimit.js'
 import categoriesRoutes from './routes/categories.routes.js'
 import tagsRoutes from './routes/tags.routes.js'
 import brandsRoutes from './routes/brands.routes.js'
@@ -47,6 +49,18 @@ app.use(
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   })
 )
+// Google's hosted sign-in page lands here as a top-level form POST (not a
+// fetch() call), with Origin: https://accounts.google.com — registered
+// before the cors() allowlist below so that request never has to pass it
+// (the generic origin check otherwise answers it with a raw
+// {"error":"Not allowed by CORS"} body instead of the redirect it expects).
+app.post(
+  '/api/customers/google/callback',
+  express.urlencoded({ extended: true }),
+  authRateLimit,
+  googleLoginCallback
+)
+
 app.use(
   cors({
     origin: (origin, callback) => {

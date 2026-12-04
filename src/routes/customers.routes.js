@@ -1,7 +1,6 @@
 import { Router } from 'express'
 import {
   googleLogin,
-  googleLoginCallback,
   me,
   getData,
   saveData,
@@ -15,7 +14,8 @@ import { authRateLimit } from '../middleware/rateLimit.js'
 const router = Router()
 
 router.post('/google', authRateLimit, googleLogin)
-router.post('/google/callback', authRateLimit, googleLoginCallback)
+// /google/callback is registered directly in server.js, before the cors()
+// middleware — see the comment there.
 router.get('/me', requireCustomer, me)
 router.get('/data', requireCustomer, getData)
 router.put('/data', requireCustomer, saveData)
