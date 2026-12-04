@@ -412,9 +412,15 @@ CREATE TABLE IF NOT EXISTS banners (
   -- like desktop's wide one) — this is how real sites handle that: a
   -- distinct crop/composition per breakpoint instead of one photo forced to
   -- fit both, which either crops content out or shrinks it down small.
-  -- Reuses the same image_focus_x/y and image_zoom as image_url (its own
-  -- position/size within its own box) rather than doubling every control.
   image_url_mobile VARCHAR(500) NULL,
+  -- Optional per-mobile overrides of image_focus_x/y, image_zoom and
+  -- scrim_opacity above — NULL falls back to that same shared value, same
+  -- as image_url_mobile falls back to image_url. A mobile-specific crop
+  -- usually needs its own position/size/darkening, not the desktop photo's.
+  image_focus_x_mobile TINYINT UNSIGNED NULL,
+  image_focus_y_mobile TINYINT UNSIGNED NULL,
+  image_zoom_mobile TINYINT UNSIGNED NULL,
+  scrim_opacity_mobile TINYINT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_banners_collection FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE SET NULL,
   CONSTRAINT fk_banners_placement_category FOREIGN KEY (placement_category_id) REFERENCES categories(id) ON DELETE CASCADE

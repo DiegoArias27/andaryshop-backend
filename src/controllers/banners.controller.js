@@ -57,13 +57,17 @@ export async function createBanner(req, res, next) {
       imageZoom = null,
       scrimOpacity = null,
       imageUrlMobile = null,
+      imageFocusXMobile = null,
+      imageFocusYMobile = null,
+      imageZoomMobile = null,
+      scrimOpacityMobile = null,
     } = req.body
 
     if (!imageUrl) return res.status(400).json({ error: 'imageUrl is required' })
 
     const [result] = await pool.query(
-      `INSERT INTO banners (kind, placement, placement_category_id, image_url, badge_text, title, subtitle, cta_text, cta_link, collection_id, is_active, sort_order, layout_json, image_focus_x, image_focus_y, image_zoom, scrim_opacity, image_url_mobile)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO banners (kind, placement, placement_category_id, image_url, badge_text, title, subtitle, cta_text, cta_link, collection_id, is_active, sort_order, layout_json, image_focus_x, image_focus_y, image_zoom, scrim_opacity, image_url_mobile, image_focus_x_mobile, image_focus_y_mobile, image_zoom_mobile, scrim_opacity_mobile)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         kind,
         placement,
@@ -83,6 +87,10 @@ export async function createBanner(req, res, next) {
         imageZoom,
         scrimOpacity,
         imageUrlMobile,
+        imageFocusXMobile,
+        imageFocusYMobile,
+        imageZoomMobile,
+        scrimOpacityMobile,
       ]
     )
 
@@ -115,6 +123,10 @@ export async function updateBanner(req, res, next) {
       imageZoom,
       scrimOpacity,
       imageUrlMobile,
+      imageFocusXMobile,
+      imageFocusYMobile,
+      imageZoomMobile,
+      scrimOpacityMobile,
     } = req.body
 
     // Read the old images before overwriting them, so a replaced banner
@@ -148,6 +160,10 @@ export async function updateBanner(req, res, next) {
     if (imageZoom !== undefined) { fields.push('image_zoom = ?'); params.push(imageZoom) }
     if (scrimOpacity !== undefined) { fields.push('scrim_opacity = ?'); params.push(scrimOpacity) }
     if (imageUrlMobile !== undefined) { fields.push('image_url_mobile = ?'); params.push(imageUrlMobile) }
+    if (imageFocusXMobile !== undefined) { fields.push('image_focus_x_mobile = ?'); params.push(imageFocusXMobile) }
+    if (imageFocusYMobile !== undefined) { fields.push('image_focus_y_mobile = ?'); params.push(imageFocusYMobile) }
+    if (imageZoomMobile !== undefined) { fields.push('image_zoom_mobile = ?'); params.push(imageZoomMobile) }
+    if (scrimOpacityMobile !== undefined) { fields.push('scrim_opacity_mobile = ?'); params.push(scrimOpacityMobile) }
 
     if (fields.length === 0) {
       return res.status(400).json({ error: 'No fields to update' })
