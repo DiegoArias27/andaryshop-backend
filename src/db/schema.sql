@@ -514,6 +514,10 @@ CREATE TABLE IF NOT EXISTS orders (
   -- wa.me link only carries the shop's own number). NULL until someone adds
   -- it; independent of a logged-in customer's own `customers.phone`.
   guest_phone VARCHAR(30) NULL,
+  -- Same idea as guest_phone — manually typed in by an admin, for a guest
+  -- order that never went through a real customer account. NULL shows
+  -- "Cliente" as a placeholder; independent of `customers.name`.
+  guest_name VARCHAR(190) NULL,
   -- Admin-tracked fulfillment progress for a WhatsApp order (a POS sale is
   -- already paid and handed over at creation, so this stays NULL for
   -- those) — separate from `payment_method`, which only gets set once the
@@ -689,10 +693,15 @@ CREATE TABLE IF NOT EXISTS app_settings (
   label_height_mm SMALLINT UNSIGNED NOT NULL DEFAULT 40,
   -- A variant at or below this stock count shows "Bajo stock" in the admin
   -- and (see notificationScheduler.js) triggers a low-stock notification —
-  -- only while low_stock_enabled is on; "agotado" (stock = 0) is a separate,
-  -- always-on state regardless of this switch.
+  -- only while low_stock_enabled is on. "Agotado" (stock = 0) badges in the
+  -- admin UI always show regardless of either switch below — only the push/
+  -- bell NOTIFICATION for it is gated by out_of_stock_enabled, separate from
+  -- low_stock_enabled since a shop selling single-unit pieces can hit zero
+  -- stock constantly, which buries the (usually more actionable) order
+  -- notifications under a flood of "agotado" ones.
   low_stock_threshold SMALLINT UNSIGNED NOT NULL DEFAULT 5,
   low_stock_enabled TINYINT(1) NOT NULL DEFAULT 1,
+  out_of_stock_enabled TINYINT(1) NOT NULL DEFAULT 1,
   -- A product needs at least this many confirmed, non-gift units sold
   -- all-time to qualify as "Más vendido"; only the top bestseller_limit
   -- products beyond that floor actually get the badge.

@@ -8,7 +8,7 @@ const NUMERIC_FIELDS = [
   'bestsellerLimit',
 ]
 
-const BOOLEAN_FIELDS = ['lowStockEnabled', 'redirectRailwayDomain']
+const BOOLEAN_FIELDS = ['lowStockEnabled', 'outOfStockEnabled', 'redirectRailwayDomain']
 
 const FIELD_TO_COLUMN = {
   labelWidthMm: 'label_width_mm',
@@ -17,6 +17,7 @@ const FIELD_TO_COLUMN = {
   bestsellerMinQty: 'bestseller_min_qty',
   bestsellerLimit: 'bestseller_limit',
   lowStockEnabled: 'low_stock_enabled',
+  outOfStockEnabled: 'out_of_stock_enabled',
   redirectRailwayDomain: 'redirect_railway_domain',
 }
 

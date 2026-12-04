@@ -16,20 +16,26 @@ const lastLevelByVariant = new Map()
 // constant noise instead of a genuine "this just changed" alert.
 let initialized = false
 
-// "Agotado" (stock = 0) is always on — lowStockEnabled only gates the
-// non-zero "bajo stock" level, which is the configurable/subjective one an
-// admin might turn off if it's too noisy.
-function levelFor(stock, threshold, lowStockEnabled) {
-  if (stock <= 0) return 'out'
+// Each level has its own independent switch — a shop that sells down to
+// zero stock on single-unit pieces can hit "agotado" constantly, which used
+// to always notify regardless, burying the (usually more actionable) order
+// notifications under a flood of them. The "Agotado" badge elsewhere in the
+// admin UI (Productos, etc.) is unaffected either way — this only gates the
+// push/bell notification.
+function levelFor(stock, threshold, lowStockEnabled, outOfStockEnabled) {
+  if (stock <= 0) return outOfStockEnabled ? 'out' : 'ok'
   if (lowStockEnabled && stock <= threshold) return 'low'
   return 'ok'
 }
 
 async function checkStockLevels() {
   try {
-    const [[settings]] = await pool.query('SELECT low_stock_threshold, low_stock_enabled FROM app_settings WHERE id = 1')
+    const [[settings]] = await pool.query(
+      'SELECT low_stock_threshold, low_stock_enabled, out_of_stock_enabled FROM app_settings WHERE id = 1'
+    )
     const threshold = settings?.low_stock_threshold ?? 5
     const lowStockEnabled = !!(settings?.low_stock_enabled ?? 1)
+    const outOfStockEnabled = !!(settings?.out_of_stock_enabled ?? 1)
 
     const [variants] = await pool.query(
       `SELECT v.id, v.stock, v.size, v.color_name, p.id AS product_id, p.name AS product_name
@@ -41,7 +47,7 @@ async function checkStockLevels() {
     const seenIds = new Set()
     for (const v of variants) {
       seenIds.add(v.id)
-      const level = levelFor(v.stock, threshold, lowStockEnabled)
+      const level = levelFor(v.stock, threshold, lowStockEnabled, outOfStockEnabled)
 
       if (!initialized) {
         if (level !== 'ok') lastLevelByVariant.set(v.id, level)

@@ -896,6 +896,28 @@ export async function updateOrderPhone(req, res, next) {
   }
 }
 
+// Same idea as updateOrderPhone, for a guest order's name instead — set by
+// hand from Ventas once the admin actually knows who it is.
+export async function updateOrderName(req, res, next) {
+  try {
+    const { id } = req.params
+    const { name } = req.body
+    const [result] = await pool.query('UPDATE orders SET guest_name = ? WHERE id = ?', [name || null, id])
+    if (result.affectedRows === 0) return res.status(404).json({ error: 'Order not found' })
+
+    const [rows] = await pool.query(
+      `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone
+       FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
+       WHERE o.id = ?`,
+      [id]
+    )
+    const [order] = await attachItems(rows)
+    res.json(order)
+  } catch (err) {
+    next(err)
+  }
+}
+
 const FULFILLMENT_STATUSES = ['missing', 'pending', 'packaging', 'delivered']
 
 /** Admin-only progress tracker for a WhatsApp order — pago faltante →
