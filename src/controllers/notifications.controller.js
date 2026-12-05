@@ -38,11 +38,13 @@ export async function listNotifications(req, res, next) {
   try {
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50))
     const offset = Math.max(0, Number(req.query.offset) || 0)
+    const unreadOnly = req.query.unreadOnly === 'true'
     const [rows] = await pool.query(
       `SELECT n.*, p.name AS product_name, p.slug AS product_slug,
               COALESCE(p.main_thumb_url, p.main_image_url) AS product_image_url
        FROM notifications n
        LEFT JOIN products p ON p.id = n.product_id
+       ${unreadOnly ? 'WHERE n.read_at IS NULL' : ''}
        ORDER BY n.created_at DESC
        LIMIT ? OFFSET ?`,
       [limit, offset]
