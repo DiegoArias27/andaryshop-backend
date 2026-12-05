@@ -504,6 +504,11 @@ CREATE TABLE IF NOT EXISTS orders (
   -- NULL for an order that's still pending/confirmed, or one cancelled
   -- before this field existed.
   cancel_reason VARCHAR(500) NULL,
+  -- Human-readable summary of the customer's own last self-service edit
+  -- (/pedido/:token — see updateMyOrderItems's summarizeItemChanges),
+  -- e.g. "Quitó: X x1. Agregó: Y x2." — shown in the admin's Ventas so a
+  -- change is visible there, not just in the transient notification.
+  last_edit_note TEXT NULL,
   -- 'whatsapp' = customer-sent order (Enviar pedido/Avisarme); 'pos' = rung
   -- up in-person from Punto de venta, already 'confirmed' the moment it's
   -- created (see createPosSale).
@@ -746,9 +751,11 @@ CREATE TABLE IF NOT EXISTS notifications (
   title VARCHAR(190) NOT NULL,
   body VARCHAR(500) NOT NULL,
   product_id INT NULL,
+  order_id INT NULL,
   read_at TIMESTAMP NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT fk_notifications_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+  CONSTRAINT fk_notifications_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
+  CONSTRAINT fk_notifications_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 -- Admin-saved banner layouts (badge/title/subtitle/button style+position),

@@ -47,6 +47,8 @@ export async function listNotifications(req, res, next) {
        LIMIT ? OFFSET ?`,
       [limit, offset]
     )
+    // n.* already includes order_id — nothing else to join for it, the
+    // admin just needs the id to deep-link into /pedidos?orderId=.
     const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM notifications')
     const [[{ unread }]] = await pool.query('SELECT COUNT(*) AS unread FROM notifications WHERE read_at IS NULL')
     res.json({ rows, unread, total })
@@ -87,10 +89,10 @@ export async function deleteNotification(req, res, next) {
 /** Shared by the stock-alert scheduler and the cash-cut scheduler — inserts
  * the notification row and fans it out as a push in one step, so a new
  * trigger point never forgets one half of it. */
-export async function createNotification({ type, title, body, productId = null }) {
+export async function createNotification({ type, title, body, productId = null, orderId = null }) {
   const [result] = await pool.query(
-    'INSERT INTO notifications (type, title, body, product_id) VALUES (?, ?, ?, ?)',
-    [type, title, body, productId]
+    'INSERT INTO notifications (type, title, body, product_id, order_id) VALUES (?, ?, ?, ?, ?)',
+    [type, title, body, productId, orderId]
   )
   await sendPushToAllAdmins({ title, body, notificationId: result.insertId }).catch((err) =>
     console.error('[notifications] push failed', err)

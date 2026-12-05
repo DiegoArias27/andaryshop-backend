@@ -222,6 +222,50 @@ export async function claimOrder(req, res, next) {
   }
 }
 
+/** Key a line by what makes it "the same garment" across an edit — product/
+ * size/color, not quantity (that's exactly what's allowed to change on an
+ * otherwise-unchanged line) and not price (irrelevant to "what changed"). */
+function itemChangeKey(productId, size, colorName) {
+  return `${productId ?? ''}|${size ?? ''}|${colorName ?? ''}`
+}
+
+/** "Quitó: X (M, Negro) x1. Agregó: Y (Unitalla) x2. Cambió cantidad de Z
+ * de 1 a 3." — shown in Ventas and in the push/notification body so the
+ * admin sees exactly what the customer touched, not just "se actualizó"
+ * with no detail. Empty string when nothing about the lines themselves
+ * changed (e.g. just a price correction with the same garments). */
+function summarizeItemChanges(oldRows, newItems) {
+  const oldByKey = new Map(
+    oldRows.map((r) => [itemChangeKey(r.product_id, r.size, r.color_name), { name: r.product_name, size: r.size, colorName: r.color_name, quantity: r.quantity }])
+  )
+  const newByKey = new Map(
+    newItems.map((i) => [itemChangeKey(i.productId, i.size, i.colorName), { name: i.productName, size: i.size, colorName: i.colorName, quantity: i.quantity }])
+  )
+
+  function describe(line) {
+    const variant = [line.size, line.colorName].filter(Boolean).join(', ')
+    return variant ? `${line.name} (${variant})` : line.name
+  }
+
+  const removed = []
+  const added = []
+  const changedQty = []
+  for (const [key, old] of oldByKey) {
+    const next = newByKey.get(key)
+    if (!next) removed.push(`${describe(old)} x${old.quantity}`)
+    else if (next.quantity !== old.quantity) changedQty.push(`${describe(old)} de ${old.quantity} a ${next.quantity}`)
+  }
+  for (const [key, next] of newByKey) {
+    if (!oldByKey.has(key)) added.push(`${describe(next)} x${next.quantity}`)
+  }
+
+  const parts = []
+  if (removed.length > 0) parts.push(`Quitó: ${removed.join(', ')}`)
+  if (added.length > 0) parts.push(`Agregó: ${added.join(', ')}`)
+  if (changedQty.length > 0) parts.push(`Cambió cantidad de ${changedQty.join(', ')}`)
+  return parts.join('. ')
+}
+
 /** Lets the person holding a /pedido/:token link edit their OWN pending
  * order directly — no login required, same "the token itself is the
  * authorization" rule as getOrderByToken above. Built for OrderStatus.tsx's
@@ -274,12 +318,23 @@ export async function updateMyOrderItems(req, res, next) {
       return res.status(400).json({ error: `Stock insuficiente — ${detail}`, insufficient })
     }
 
+    // Snapshotted before replaceOrderItems wipes the old rows — the only
+    // way to know what actually changed afterward.
+    const [orderWithOldItems] = await attachItems([order])
+    const changeSummary = summarizeItemChanges(orderWithOldItems.items, resolved)
+
     await replaceOrderItems(order.id, resolved)
+    if (changeSummary) {
+      await pool.query('UPDATE orders SET last_edit_note = ? WHERE id = ?', [changeSummary, order.id])
+    }
 
     await createNotification({
       type: 'order_updated',
       title: 'Pedido actualizado',
-      body: `El cliente modificó el pedido #${order.id} desde su link de seguimiento.`,
+      body: changeSummary
+        ? `Pedido #${order.id}: ${changeSummary}.`
+        : `El cliente modificó el pedido #${order.id} desde su link de seguimiento.`,
+      orderId: order.id,
     }).catch((err) => console.error('[updateMyOrderItems] notification failed', err))
 
     const [rows] = await pool.query('SELECT * FROM orders WHERE id = ?', [order.id])
