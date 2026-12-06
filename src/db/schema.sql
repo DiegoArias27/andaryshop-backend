@@ -654,6 +654,8 @@ CREATE TABLE IF NOT EXISTS cash_cuts (
   -- {"whatsapp": {salesCount, itemsSold, totalAmount}, "pos": {...}} — the
   -- totals above already include both channels; this is just the split.
   by_source JSON NULL,
+  -- {"cash": {salesCount, totalAmount}, "debit": {...}, "credit": {...}, "transfer": {...}}
+  by_payment_method JSON NULL,
   admin_email VARCHAR(190) NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;

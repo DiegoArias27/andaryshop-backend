@@ -44,11 +44,44 @@ async function summarizeConfirmedSales(periodFrom, periodTo) {
     }
   }
 
+  const [methodOrderStats] = await pool.query(
+    `SELECT payment_method, COUNT(*) AS sales_count, COALESCE(SUM(discount_amount), 0) AS total_discount
+     FROM orders
+     WHERE status = 'confirmed' AND confirmed_at > ? AND confirmed_at <= ?
+     GROUP BY payment_method`,
+    [periodFrom, periodTo]
+  )
+
+  const [methodItemStats] = await pool.query(
+    `SELECT o.payment_method,
+       COALESCE(SUM(CASE WHEN oi.is_gift THEN 0 ELSE GREATEST(oi.unit_price - oi.discount_amount, 0) * oi.quantity END), 0) AS gross
+     FROM order_items oi
+     JOIN orders o ON o.id = oi.order_id
+     WHERE o.status = 'confirmed' AND o.confirmed_at > ? AND o.confirmed_at <= ?
+     GROUP BY o.payment_method`,
+    [periodFrom, periodTo]
+  )
+
+  // Every sale here is already confirmed, so payment_method should always
+  // be set (see confirmOrder/createPosSale) — the four known methods cover
+  // it, nothing extra to bucket a stray null into.
+  const byPaymentMethod = {}
+  for (const method of ['cash', 'debit', 'credit', 'transfer']) {
+    const orderRow = methodOrderStats.find((r) => r.payment_method === method)
+    const gross = Number(methodItemStats.find((r) => r.payment_method === method)?.gross ?? 0)
+    const discount = Number(orderRow?.total_discount ?? 0)
+    byPaymentMethod[method] = {
+      salesCount: orderRow?.sales_count ?? 0,
+      totalAmount: Math.max(0, gross - discount),
+    }
+  }
+
   return {
     salesCount: bySource.whatsapp.salesCount + bySource.pos.salesCount,
     itemsSold: bySource.whatsapp.itemsSold + bySource.pos.itemsSold,
     totalAmount: bySource.whatsapp.totalAmount + bySource.pos.totalAmount,
     bySource,
+    byPaymentMethod,
   }
 }
 
@@ -60,12 +93,16 @@ async function getLastCutPeriodTo() {
   return rows[0]?.period_to ?? '2000-01-01 00:00:00'
 }
 
-/** by_source comes back from mysql2 already parsed for a JSON column on
- * recent driver versions, but as a raw string on older ones — handle both. */
-function parseBySource(row) {
-  if (!row.by_source) return row
-  const bySource = typeof row.by_source === 'string' ? JSON.parse(row.by_source) : row.by_source
-  return { ...row, by_source: bySource }
+/** by_source/by_payment_method come back from mysql2 already parsed for a
+ * JSON column on recent driver versions, but as a raw string on older
+ * ones — handle both. */
+function parseJsonColumn(value) {
+  if (!value) return value
+  return typeof value === 'string' ? JSON.parse(value) : value
+}
+
+function parseCutRow(row) {
+  return { ...row, by_source: parseJsonColumn(row.by_source), by_payment_method: parseJsonColumn(row.by_payment_method) }
 }
 
 export async function listCashCuts(req, res, next) {
@@ -80,7 +117,7 @@ export async function listCashCuts(req, res, next) {
       `SELECT * FROM cash_cuts ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC`,
       params
     )
-    const cuts = cutRows.map(parseBySource)
+    const cuts = cutRows.map(parseCutRow)
 
     const periodFrom = await getLastCutPeriodTo()
     const periodTo = new Date()
@@ -103,13 +140,22 @@ export async function runCashCut(adminEmail) {
   const summary = await summarizeConfirmedSales(periodFrom, periodTo)
 
   const [result] = await pool.query(
-    `INSERT INTO cash_cuts (period_from, period_to, sales_count, items_sold, total_amount, by_source, admin_email)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [periodFrom, periodTo, summary.salesCount, summary.itemsSold, summary.totalAmount, JSON.stringify(summary.bySource), adminEmail]
+    `INSERT INTO cash_cuts (period_from, period_to, sales_count, items_sold, total_amount, by_source, by_payment_method, admin_email)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      periodFrom,
+      periodTo,
+      summary.salesCount,
+      summary.itemsSold,
+      summary.totalAmount,
+      JSON.stringify(summary.bySource),
+      JSON.stringify(summary.byPaymentMethod),
+      adminEmail,
+    ]
   )
 
   const [rows] = await pool.query('SELECT * FROM cash_cuts WHERE id = ?', [result.insertId])
-  return parseBySource(rows[0])
+  return parseCutRow(rows[0])
 }
 
 export async function createCashCut(req, res, next) {
