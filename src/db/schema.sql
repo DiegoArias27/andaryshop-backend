@@ -534,14 +534,16 @@ CREATE TABLE IF NOT EXISTS orders (
   -- those) — separate from `payment_method`, which only gets set once the
   -- order is actually confirmed. Defaults to 'missing' the moment a
   -- WhatsApp order is created (see createOrder) since nothing's been paid
-  -- yet at that point. Also doubles as the pre-confirm packaging checklist:
-  -- "Confirmar venta" is disabled until this reaches 'packaging', which an
-  -- admin can set by hand even before confirming. confirmOrder only
-  -- advances 'missing' to 'pending' (confirming already means payment was
-  -- received) and otherwise leaves whatever stage was already set alone, so
-  -- a pre-confirm 'packaging' pick isn't lost on confirm. 'delivered' is
-  -- always a separate, deliberate admin action after that.
-  fulfillment_status ENUM('missing','pending','packaging','delivered') NULL,
+  -- yet at that point. Leaving 'missing' for the first time (payment
+  -- received) is also the stock RESERVATION point — see
+  -- updateFulfillmentStatus/reconcileItemStock — not confirmOrder, which no
+  -- longer touches stock at all. Also doubles as the pre-confirm packaging
+  -- checklist: "Confirmar venta" is disabled until this reaches 'packaging'
+  -- or later, which an admin can set by hand even before confirming;
+  -- confirmOrder leaves this column untouched (no more forced 'delivered'),
+  -- so reaching 'delivered' is always its own separate, deliberate admin
+  -- action.
+  fulfillment_status ENUM('missing','pending','packaging','ready','shipped','delivered') NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   confirmed_at TIMESTAMP NULL,
   CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL

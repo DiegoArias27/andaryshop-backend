@@ -13,13 +13,17 @@ function generatePublicToken() {
 }
 
 /** Which of this order's own variant_ids currently have zero stock — only
- * meaningful for a still-pending order (nothing to deduct from yet; a
- * confirmed order already deducted exactly what it charged for, so a LATER
- * stock change should never retroactively change what it billed). Used to
- * zero those lines out of the order's own "total" below — an item that
- * can't actually be delivered shouldn't still be counted as owed. */
+ * meaningful for a still-pending order that HASN'T reserved its own stock
+ * yet (fulfillment_status still 'missing'): a confirmed order already
+ * deducted exactly what it charged for, so a LATER stock change should
+ * never retroactively change what it billed, and a pending order that
+ * already reserved its own stock (see updateFulfillmentStatus) can show
+ * low/zero live stock simply because IT is the one holding it — that's not
+ * "can't be delivered", it's already spoken for. Used to zero those lines
+ * out of the order's own "total" below — an item that can't actually be
+ * delivered shouldn't still be counted as owed. */
 async function zeroStockVariantIds(order) {
-  if (order.status !== 'pending') return new Set()
+  if (order.status !== 'pending' || (order.fulfillment_status ?? 'missing') !== 'missing') return new Set()
   const variantIds = order.items.map((i) => i.variant_id).filter((id) => id != null)
   if (variantIds.length === 0) return new Set()
   const [rows] = await pool.query('SELECT id FROM product_variants WHERE id IN (?) AND stock <= 0', [variantIds])
@@ -273,9 +277,11 @@ function summarizeItemChanges(oldRows, newItems) {
  * a quantity to whatever's actually left, or adding a replacement product
  * picked from the catalog — all three are really the same operation here
  * (send the whole new item list), same as the admin's own updateOrder.
- * Confirming an order always sets fulfillment_status to 'delivered' in the
- * same step (see confirmOrder) — so "pending" is already exactly "not yet
- * delivered", nothing extra to gate on. */
+ * "Pending" alone used to be exactly "not yet delivered" since nothing was
+ * ever reserved before confirming; now a pending order can ALSO already
+ * hold a stock reservation (fulfillment_status past 'missing' — see
+ * updateFulfillmentStatus), so the stock check below branches on that
+ * instead of assuming editing here is always stock-free. */
 export async function updateMyOrderItems(req, res, next) {
   try {
     const { token } = req.params
@@ -307,20 +313,27 @@ export async function updateMyOrderItems(req, res, next) {
       resolved.push({ ...item, variantId })
     }
 
-    const withVariant = resolved
-      .filter((i) => i.variantId != null)
-      .map((i) => ({ variant_id: i.variantId, product_name: i.productName, size: i.size, color_name: i.colorName, quantity: i.quantity }))
-    const insufficient = await findInsufficientStock(withVariant)
-    if (insufficient.length > 0) {
-      const detail = insufficient
-        .map((i) => `${i.productName} (${i.size}, ${i.colorName}): pide ${i.needed}, hay ${i.available}`)
-        .join('; ')
-      return res.status(400).json({ error: `Stock insuficiente — ${detail}`, insufficient })
+    // Snapshotted before replaceOrderItems wipes the old rows — the only
+    // way to know what actually changed afterward, and (when already
+    // reserved) what the stock reconciliation below needs to diff against.
+    const [orderWithOldItems] = await attachItems([order])
+
+    if ((order.fulfillment_status ?? 'missing') === 'missing') {
+      const withVariant = resolved
+        .filter((i) => i.variantId != null)
+        .map((i) => ({ variant_id: i.variantId, product_name: i.productName, size: i.size, color_name: i.colorName, quantity: i.quantity }))
+      const insufficient = await findInsufficientStock(withVariant)
+      if (insufficient.length > 0) {
+        const detail = insufficient
+          .map((i) => `${i.productName} (${i.size}, ${i.colorName}): pide ${i.needed}, hay ${i.available}`)
+          .join('; ')
+        return res.status(400).json({ error: `Stock insuficiente — ${detail}`, insufficient })
+      }
+    } else {
+      const result = await reconcileItemStock(toStockRows(orderWithOldItems.items), toStockRows(resolved), null, order.id)
+      if (!result.ok) return res.status(400).json({ error: result.error, insufficient: result.insufficient })
     }
 
-    // Snapshotted before replaceOrderItems wipes the old rows — the only
-    // way to know what actually changed afterward.
-    const [orderWithOldItems] = await attachItems([order])
     const changeSummary = summarizeItemChanges(orderWithOldItems.items, resolved)
 
     await replaceOrderItems(order.id, resolved)
@@ -768,15 +781,19 @@ async function replaceOrderItems(orderId, items) {
   }
 }
 
-/** Shared by confirmOrder (checking the order's own already-saved items)
- * and updateMyOrderItems (checking a customer's proposed new items BEFORE
- * saving them) — groups by variant_id, compares against current
- * product_variants.stock, and returns the same { productName, size,
- * colorName, needed, available } shape confirmOrder's own error response
- * already relied on (unchanged). Expects DB-row-shaped items (variant_id,
+/** Used by updateMyOrderItems to check a customer's proposed new items
+ * BEFORE saving them, while the order's own fulfillment_status is still
+ * 'missing' (nothing reserved yet, so the full needed quantity has to fit
+ * in whatever's currently free) — groups by variant_id, compares against
+ * current product_variants.stock, and returns the same { productName,
+ * size, colorName, needed, available } shape confirmOrder's own error
+ * response used to rely on. Expects DB-row-shaped items (variant_id,
  * product_name, color_name, quantity) — items without a variant_id (no
  * matching size/color found) should already be filtered out by the caller,
- * nothing to check them against. */
+ * nothing to check them against. Once fulfillment_status has already left
+ * 'missing', use reconcileItemStock below instead — this one can't tell
+ * the difference between "no stock" and "this exact order already holds
+ * it", so it would under-report what's really available. */
 async function findInsufficientStock(itemsWithVariant) {
   if (itemsWithVariant.length === 0) return []
   const [variants] = await pool.query('SELECT id, stock FROM product_variants WHERE id IN (?)', [
@@ -799,6 +816,98 @@ async function findInsufficientStock(itemsWithVariant) {
   return insufficient
 }
 
+/** Normalizes either a DB order_items row (variant_id/product_name/
+ * color_name) or a client-shaped item payload (variantId/productName/
+ * colorName) into the one shape reconcileItemStock needs — drops any line
+ * with no resolvable variant_id, since there's nothing to reserve/release
+ * for a line that was never tied to a real variant. */
+function toStockRows(items) {
+  return items
+    .map((i) => ({
+      variant_id: i.variant_id ?? i.variantId ?? null,
+      product_name: i.product_name ?? i.productName,
+      size: i.size,
+      color_name: i.color_name ?? i.colorName,
+      quantity: i.quantity,
+    }))
+    .filter((i) => i.variant_id != null)
+}
+
+/** Nets an order's OLD item list against a proposed NEW one, per
+ * variant_id, and only touches product_variants.stock for the DIFFERENCE —
+ * oldRows=[] models reserving everything for the first time (leaving
+ * 'missing'), newRows=[] models releasing everything (back to 'missing', or
+ * cancelling an order that already had stock reserved). A net INCREASE for
+ * a variant must fit in its current stock (which already reflects whatever
+ * this same order holds today, so only the extra amount needs to be free)
+ * or the whole call is rejected before writing anything; a net decrease
+ * always succeeds. Mirrors the same UPDATE product_variants + INSERT
+ * stock_movements pattern confirmOrder/cancelConfirmedOrder/
+ * returns.controller.js's createReturn already use inline — pulled out into
+ * one shared place now that THREE call sites need the same old-vs-new
+ * diffing (updateFulfillmentStatus, cancelOrder, updateOrder/
+ * updateMyOrderItems). Returns { ok: true } or, if insufficient,
+ * { ok: false, error, insufficient } in the same shape every other stock
+ * rejection already uses — nothing is written in that case. */
+async function reconcileItemStock(oldRows, newRows, adminEmail, orderId) {
+  const sumByVariant = (rows) => {
+    const m = new Map()
+    for (const r of rows) m.set(r.variant_id, (m.get(r.variant_id) ?? 0) + r.quantity)
+    return m
+  }
+  const oldQty = sumByVariant(oldRows)
+  const newQty = sumByVariant(newRows)
+  const variantIds = new Set([...oldQty.keys(), ...newQty.keys()])
+  const deltas = new Map()
+  for (const variantId of variantIds) {
+    const delta = (newQty.get(variantId) ?? 0) - (oldQty.get(variantId) ?? 0)
+    if (delta !== 0) deltas.set(variantId, delta)
+  }
+  if (deltas.size === 0) return { ok: true }
+
+  const [variants] = await pool.query('SELECT id, stock FROM product_variants WHERE id IN (?)', [[...deltas.keys()]])
+  const stockById = new Map(variants.map((v) => [v.id, v.stock]))
+
+  const insufficient = []
+  for (const [variantId, delta] of deltas) {
+    if (delta <= 0) continue
+    const available = stockById.get(variantId) ?? 0
+    if (delta > available) {
+      const ref = newRows.find((r) => r.variant_id === variantId) ?? oldRows.find((r) => r.variant_id === variantId)
+      insufficient.push({ productName: ref.product_name, size: ref.size, colorName: ref.color_name, needed: delta, available })
+    }
+  }
+  if (insufficient.length > 0) {
+    const detail = insufficient
+      .map((i) => `${i.productName} (${i.size}, ${i.colorName}): pide ${i.needed}, hay ${i.available}`)
+      .join('; ')
+    return { ok: false, error: `Stock insuficiente — ${detail}`, insufficient }
+  }
+
+  for (const [variantId, delta] of deltas) {
+    if (!stockById.has(variantId)) continue // variant deleted since reservation — nothing left to adjust
+    const nextStock = stockById.get(variantId) - delta
+    await pool.query('UPDATE product_variants SET stock = ? WHERE id = ?', [nextStock, variantId])
+    await pool.query(
+      'INSERT INTO stock_movements (variant_id, delta, resulting_stock, admin_email, order_id) VALUES (?, ?, ?, ?, ?)',
+      [variantId, -delta, nextStock, adminEmail ?? null, orderId]
+    )
+  }
+  return { ok: true }
+}
+
+/** Edits a pending OR a confirmed sale ("por si hay una equivocación" — a
+ * mistake found after the sale already went through). Reusing this same
+ * endpoint for both keeps the admin's edit table (draftItems/startEdit/
+ * handleSave) identical either way — the only real difference is whether
+ * stock needs reconciling, and that's already correctly keyed off
+ * fulfillment_status rather than status: a still-pending order can ALSO
+ * already hold a stock reservation (see updateFulfillmentStatus), and a
+ * confirmed WhatsApp order can never be 'missing' (confirmOrder's own gate
+ * requires 'packaging' or later) while a confirmed POS sale's
+ * fulfillment_status is always NULL, which isn't 'missing' either — so
+ * "reconcile when it isn't 'missing'" already covers every case with no
+ * extra status branching needed. */
 export async function updateOrder(req, res, next) {
   try {
     const { id } = req.params
@@ -806,8 +915,9 @@ export async function updateOrder(req, res, next) {
 
     const [existing] = await pool.query('SELECT * FROM orders WHERE id = ?', [id])
     if (existing.length === 0) return res.status(404).json({ error: 'Order not found' })
-    if (existing[0].status !== 'pending') {
-      return res.status(400).json({ error: 'Solo se puede editar una venta pendiente' })
+    const existingOrder = existing[0]
+    if (!['pending', 'confirmed'].includes(existingOrder.status)) {
+      return res.status(400).json({ error: 'Solo se puede editar una venta pendiente o confirmada' })
     }
 
     const fields = []
@@ -820,6 +930,21 @@ export async function updateOrder(req, res, next) {
     }
 
     if (Array.isArray(items)) {
+      if ((existingOrder.fulfillment_status ?? 'missing') !== 'missing') {
+        // replaceOrderItems below wipes order_items wholesale, and
+        // returns.order_item_id cascades on delete — editing on top of an
+        // already-recorded Devolución/Cambio would silently destroy it, so
+        // that case goes through that flow instead, not this one.
+        const [[{ cnt }]] = await pool.query('SELECT COUNT(*) AS cnt FROM returns WHERE order_id = ?', [id])
+        if (cnt > 0) {
+          return res
+            .status(400)
+            .json({ error: 'Esta venta ya tiene una devolución o cambio registrado — usa Devolución/Cambio en vez de editar las prendas directamente.' })
+        }
+        const [oldItems] = await pool.query('SELECT * FROM order_items WHERE order_id = ?', [id])
+        const result = await reconcileItemStock(toStockRows(oldItems), toStockRows(items), req.admin?.email, id)
+        if (!result.ok) return res.status(400).json({ error: result.error, insufficient: result.insufficient })
+      }
       await replaceOrderItems(id, items)
     }
 
@@ -852,66 +977,24 @@ export async function confirmOrder(req, res, next) {
     }
     // The old is_packaged checklist flag is gone — fulfillment_status now
     // doubles as that same pre-confirm gate (see updateFulfillmentStatus).
-    if (!['packaging', 'delivered'].includes(orderRows[0].fulfillment_status)) {
+    // No stock check here anymore — reaching 'packaging' or later already
+    // means this order left 'missing' at some point, which is where stock
+    // gets reserved now (see updateFulfillmentStatus/reconcileItemStock).
+    const confirmGateStatuses = FULFILLMENT_STATUSES.slice(FULFILLMENT_STATUSES.indexOf('packaging'))
+    if (!confirmGateStatuses.includes(orderRows[0].fulfillment_status)) {
       return res.status(400).json({ error: 'Marca el pedido como "Empaquetando" antes de confirmar la venta' })
     }
 
-    const [items] = await pool.query('SELECT * FROM order_items WHERE order_id = ?', [id])
-    const withVariant = items.filter((i) => i.variant_id != null)
-
-    if (withVariant.length > 0) {
-      const [variants] = await pool.query(
-        'SELECT id, stock FROM product_variants WHERE id IN (?)',
-        [withVariant.map((i) => i.variant_id)]
-      )
-      const stockById = new Map(variants.map((v) => [v.id, v.stock]))
-
-      // Validate every line has enough stock BEFORE touching anything, so a
-      // confirm either fully succeeds or leaves inventory untouched.
-      const insufficient = []
-      const neededByVariant = new Map()
-      for (const item of withVariant) {
-        const needed = (neededByVariant.get(item.variant_id) ?? 0) + item.quantity
-        neededByVariant.set(item.variant_id, needed)
-      }
-      for (const [variantId, needed] of neededByVariant) {
-        const available = stockById.get(variantId) ?? 0
-        if (needed > available) {
-          const item = withVariant.find((i) => i.variant_id === variantId)
-          insufficient.push({ productName: item.product_name, size: item.size, colorName: item.color_name, needed, available })
-        }
-      }
-      if (insufficient.length > 0) {
-        const detail = insufficient
-          .map((i) => `${i.productName} (${i.size}, ${i.colorName}): pide ${i.needed}, hay ${i.available}`)
-          .join('; ')
-        return res.status(400).json({ error: `Stock insuficiente — ${detail}`, insufficient })
-      }
-
-      for (const [variantId, needed] of neededByVariant) {
-        const nextStock = stockById.get(variantId) - needed
-        await pool.query('UPDATE product_variants SET stock = ? WHERE id = ?', [nextStock, variantId])
-        await pool.query(
-          'INSERT INTO stock_movements (variant_id, delta, resulting_stock, admin_email, order_id) VALUES (?, ?, ?, ?, ?)',
-          [variantId, -needed, nextStock, req.admin?.email ?? null, id]
-        )
-      }
-    }
-
-    // Reaching this point already required fulfillment_status to be
-    // 'packaging' or 'delivered' (the gate above) — confirming the sale
-    // means it's being handed over right now, so it always lands on
-    // 'delivered' too, not just whatever packaging step it was on.
+    // fulfillment_status is deliberately left untouched — confirming the
+    // sale (charging it) no longer forces it to 'delivered'; it stays
+    // wherever the packaging progress already was.
     if (paymentMethod) {
       await pool.query(
-        "UPDATE orders SET status = 'confirmed', confirmed_at = NOW(), payment_method = ?, fulfillment_status = 'delivered' WHERE id = ?",
+        "UPDATE orders SET status = 'confirmed', confirmed_at = NOW(), payment_method = ? WHERE id = ?",
         [paymentMethod, id]
       )
     } else {
-      await pool.query(
-        "UPDATE orders SET status = 'confirmed', confirmed_at = NOW(), fulfillment_status = 'delivered' WHERE id = ?",
-        [id]
-      )
+      await pool.query("UPDATE orders SET status = 'confirmed', confirmed_at = NOW() WHERE id = ?", [id])
     }
 
     const [rows] = await pool.query(
@@ -973,15 +1056,19 @@ export async function updateOrderName(req, res, next) {
   }
 }
 
-const FULFILLMENT_STATUSES = ['missing', 'pending', 'packaging', 'delivered']
+const FULFILLMENT_STATUSES = ['missing', 'pending', 'packaging', 'ready', 'shipped', 'delivered']
 
-/** Admin-only progress tracker for a WhatsApp order — pago faltante →
- * pedido pendiente → empaquetando → entregado. Also doubles as the
- * pre-confirm packaging checklist: confirmOrder refuses to run until this
- * is at least 'packaging'. confirmOrder auto-advances 'missing' to
- * 'pending' the moment a sale is confirmed (confirming already means
- * payment was received) without touching a 'packaging'/'delivered' already
- * set by hand; 'delivered' is always a deliberate admin action from here. */
+/** Admin-only progress tracker for a WhatsApp order — pago faltante → pago
+ * recibido → empaquetando → paquete listo → enviado → entregado. Also
+ * doubles as the pre-confirm packaging checklist: confirmOrder refuses to
+ * run until this is at least 'packaging'. Leaving 'missing' for the first
+ * time (in either direction) is now also the stock RESERVATION boundary —
+ * reserve on the way out, release on the way back — regardless of which
+ * later stage is picked directly (the admin's select can jump straight to
+ * any value, not just step by step), and regardless of which stage it was
+ * already past when going back to 'missing'. Everything in between is a
+ * pure status change with no stock side effects, since it was already
+ * reserved the moment it first left 'missing'. */
 export async function updateFulfillmentStatus(req, res, next) {
   try {
     const { id } = req.params
@@ -989,8 +1076,35 @@ export async function updateFulfillmentStatus(req, res, next) {
     if (!FULFILLMENT_STATUSES.includes(fulfillmentStatus)) {
       return res.status(400).json({ error: 'fulfillmentStatus must be one of: ' + FULFILLMENT_STATUSES.join(', ') })
     }
-    const [result] = await pool.query('UPDATE orders SET fulfillment_status = ? WHERE id = ?', [fulfillmentStatus, id])
-    if (result.affectedRows === 0) return res.status(404).json({ error: 'Order not found' })
+    const [orderRows] = await pool.query('SELECT * FROM orders WHERE id = ?', [id])
+    if (orderRows.length === 0) return res.status(404).json({ error: 'Order not found' })
+    const order = orderRows[0]
+    // A cancelled order's stock story was already settled by cancelOrder
+    // (released if it had been reserved) — touching this column again here
+    // would double-release or phantom-reserve against it.
+    if (order.status === 'cancelled') {
+      return res.status(400).json({ error: 'No se puede cambiar el estado de empaque de un pedido cancelado' })
+    }
+    // A POS sale is already paid and handed over at creation — it never
+    // has a real fulfillment_status to track (always NULL), so this
+    // control has no business touching one.
+    if (order.source !== 'whatsapp') {
+      return res.status(400).json({ error: 'Solo los pedidos de WhatsApp tienen estado de empaque' })
+    }
+
+    const current = order.fulfillment_status ?? 'missing'
+    if (current !== fulfillmentStatus) {
+      const [itemRows] = await pool.query('SELECT * FROM order_items WHERE order_id = ?', [id])
+      const stockRows = toStockRows(itemRows)
+      if (current === 'missing' && fulfillmentStatus !== 'missing') {
+        const result = await reconcileItemStock([], stockRows, req.admin?.email, id)
+        if (!result.ok) return res.status(400).json({ error: result.error, insufficient: result.insufficient })
+      } else if (current !== 'missing' && fulfillmentStatus === 'missing') {
+        await reconcileItemStock(stockRows, [], req.admin?.email, id) // pure release, never rejected
+      }
+    }
+
+    await pool.query('UPDATE orders SET fulfillment_status = ? WHERE id = ?', [fulfillmentStatus, id])
 
     const [rows] = await pool.query(
       `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone
@@ -998,8 +1112,8 @@ export async function updateFulfillmentStatus(req, res, next) {
        WHERE o.id = ?`,
       [id]
     )
-    const [order] = await attachItems(rows)
-    res.json(order)
+    const [updated] = await attachItems(rows)
+    res.json(updated)
   } catch (err) {
     next(err)
   }
@@ -1009,18 +1123,26 @@ export async function cancelOrder(req, res, next) {
   try {
     const { id } = req.params
     // Optional — most commonly the exact "Stock insuficiente — pide X, hay
-    // Y" message confirmOrder's own stock check just blocked, passed back in
-    // verbatim by the admin's "Cancelar pedido (sin stock)" follow-up (see
-    // Orders.tsx) so the customer's tracking page can show precisely why
-    // instead of a bare "Cancelado".
+    // Y" message passed back in verbatim by the admin's "Cancelar pedido
+    // (sin stock)" follow-up (see Orders.tsx) so the customer's tracking
+    // page can show precisely why instead of a bare "Cancelado".
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.slice(0, 500) : null
-    const [result] = await pool.query(
-      "UPDATE orders SET status = 'cancelled', cancel_reason = ? WHERE id = ? AND status = 'pending'",
-      [reason, id]
-    )
-    if (result.affectedRows === 0) {
+
+    const [orderRows] = await pool.query("SELECT * FROM orders WHERE id = ? AND status = 'pending'", [id])
+    if (orderRows.length === 0) {
       return res.status(400).json({ error: 'Solo se puede cancelar una venta pendiente' })
     }
+    const order = orderRows[0]
+
+    // Unlike before, a pending order can already hold a stock reservation
+    // (see updateFulfillmentStatus) if it reached "Pago recibido" or later
+    // before being cancelled — release it so it doesn't leak forever.
+    if ((order.fulfillment_status ?? 'missing') !== 'missing') {
+      const [items] = await pool.query('SELECT * FROM order_items WHERE order_id = ?', [id])
+      await reconcileItemStock(toStockRows(items), [], req.admin?.email, id)
+    }
+
+    await pool.query("UPDATE orders SET status = 'cancelled', cancel_reason = ? WHERE id = ?", [reason, id])
     res.status(204).send()
   } catch (err) {
     next(err)
