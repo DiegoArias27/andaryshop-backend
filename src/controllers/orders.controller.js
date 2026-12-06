@@ -293,7 +293,7 @@ export async function updateMyOrderItems(req, res, next) {
     const [orderRows] = await pool.query('SELECT * FROM orders WHERE public_token = ? LIMIT 1', [token])
     if (orderRows.length === 0) return res.status(404).json({ error: 'Pedido no encontrado' })
     const order = orderRows[0]
-    if (order.status !== 'pending') {
+    if (order.status !== 'pending' || ['shipped', 'delivered'].includes(order.fulfillment_status)) {
       return res.status(400).json({ error: 'Este pedido ya no se puede editar' })
     }
 
