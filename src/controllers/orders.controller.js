@@ -389,7 +389,10 @@ export async function createPosSale(req, res, next) {
     // "Vender sin catalogar" — merchandise sold before it's a real product
     // (see PendingCatalog.tsx). Never carries a variantId/productId of its
     // own; needs a name and a category to be worth anything once it's
-    // listed for linking later.
+    // listed for linking later. A "prenda única" line (isPendingCatalog
+    // false) uses the exact same free-form name/category/brand/size/color
+    // capture but is never added to that worklist — it'll never become a
+    // real product, so there's nothing to link.
     for (const item of items) {
       if (item.isPendingCatalog && (item.variantId || item.productId || !item.name || !item.categoryId)) {
         return res.status(400).json({ error: 'Una línea sin catalogar necesita nombre y categoría, y no puede traer un producto ya existente' })
@@ -462,10 +465,10 @@ export async function createPosSale(req, res, next) {
         [
           orderId,
           item.productId ?? null,
-          item.isPendingCatalog ? item.categoryId ?? null : null,
-          item.isPendingCatalog ? item.categoryName ?? null : null,
-          item.isPendingCatalog ? item.brandId ?? null : null,
-          item.isPendingCatalog ? item.brandName ?? null : null,
+          item.categoryId ?? null,
+          item.categoryName ?? null,
+          item.brandId ?? null,
+          item.brandName ?? null,
           item.variantId,
           item.name,
           item.size ?? null,
@@ -597,6 +600,29 @@ export async function updatePendingCatalogItem(req, res, next) {
        WHERE id = ?`,
       [name, categoryId, categoryName ?? null, brandId ?? null, brandName ?? null, size ?? null, colorName ?? null, itemId]
     )
+    const [updatedRows] = await pool.query('SELECT * FROM order_items WHERE id = ?', [itemId])
+    res.json(updatedRows[0])
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** For a "sin catalogar" line the admin decides will never become a real
+ * product (a one-off/unique garment) — same end state as checking "Prenda
+ * única" at the register (see createPosSale), just reachable afterward from
+ * the worklist itself. Just drops is_pending_catalog so it stops showing up
+ * here; the captured name/category/brand/size/color stay as the sale's
+ * record, same as any other line. */
+export async function markPendingCatalogItemUnique(req, res, next) {
+  try {
+    const { itemId } = req.params
+    const [itemRows] = await pool.query('SELECT * FROM order_items WHERE id = ?', [itemId])
+    const item = itemRows[0]
+    if (!item || !item.is_pending_catalog || item.variant_id != null) {
+      return res.status(404).json({ error: 'Esta línea ya no está pendiente de catálogo' })
+    }
+
+    await pool.query('UPDATE order_items SET is_pending_catalog = 0 WHERE id = ?', [itemId])
     const [updatedRows] = await pool.query('SELECT * FROM order_items WHERE id = ?', [itemId])
     res.json(updatedRows[0])
   } catch (err) {

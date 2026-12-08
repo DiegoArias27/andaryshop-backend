@@ -7,6 +7,7 @@ import {
   getPendingCatalogItems,
   linkPendingCatalogItem,
   updatePendingCatalogItem,
+  markPendingCatalogItemUnique,
   getOrder,
   getOrderByToken,
   claimOrder,
@@ -50,6 +51,7 @@ router.get('/stats/all-time', requireAdmin, getAllTimeStats)
 // mistakes them for an :id (same reason /stats/all-time is already here).
 router.get('/pending-catalog-items', requireAdmin, getPendingCatalogItems)
 router.patch('/items/:itemId/link', requireAdmin, linkPendingCatalogItem)
+router.patch('/items/:itemId/mark-unique', requireAdmin, markPendingCatalogItemUnique)
 router.patch('/items/:itemId', requireAdmin, updatePendingCatalogItem)
 router.get('/', requireAdmin, listOrders)
 router.get('/:id', requireAdmin, getOrder)

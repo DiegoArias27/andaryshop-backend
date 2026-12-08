@@ -557,9 +557,9 @@ CREATE TABLE IF NOT EXISTS order_items (
   order_id INT NOT NULL,
   product_id INT NULL,
   -- category_id/brand_id + their _name snapshots are only ever filled in
-  -- for a "sin catalogar" line (is_pending_catalog = 1, see below) — a
-  -- normal line keeps these NULL since its category/brand are already
-  -- derivable from product_id when needed.
+  -- for a line captured through the free-form "sin catalogar"/"prenda
+  -- única" form (see createPosSale) — a normal line keeps these NULL since
+  -- its category/brand are already derivable from product_id when needed.
   category_id INT NULL,
   category_name VARCHAR(100) NULL,
   brand_id INT NULL,
@@ -598,12 +598,15 @@ CREATE TABLE IF NOT EXISTS order_items (
   -- Shown distinctly in Pedidos; naturally can't be confirmed (deducts
   -- stock) until the product is actually restocked.
   is_preorder TINYINT(1) NOT NULL DEFAULT 0,
-  -- Set only by createPosSale's "vender sin catalogar" path (merchandise
-  -- sold before the product existed) — stays 1 forever as a historical
-  -- marker, same spirit as is_preorder. "Still needs linking" is
-  -- is_pending_catalog = 1 AND variant_id IS NULL, not this flag alone —
-  -- see linkPendingCatalogItem, which fills in product_id/variant_id once
-  -- the real product is cataloged, without touching stock.
+  -- Set by createPosSale's "vender sin catalogar" path (merchandise sold
+  -- before the product existed) — stays 1 as a historical marker once
+  -- actually linked. "Still needs linking" is is_pending_catalog = 1 AND
+  -- variant_id IS NULL, not this flag alone — see linkPendingCatalogItem,
+  -- which fills in product_id/variant_id once the real product is
+  -- cataloged, without touching stock. Dropped back to 0 by
+  -- markPendingCatalogItemUnique if the admin later decides this one-off
+  -- garment will never become a real product (same as checking "Prenda
+  -- única" at the register to begin with).
   is_pending_catalog TINYINT(1) NOT NULL DEFAULT 0,
   linked_at TIMESTAMP NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
