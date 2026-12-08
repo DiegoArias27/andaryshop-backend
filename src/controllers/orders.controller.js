@@ -527,7 +527,14 @@ export async function getPendingCatalogItems(req, res, next) {
  * variant once it's finally cataloged — pure bookkeeping, deliberately
  * never touches product_variants.stock/stock_movements: the admin already
  * typed the current real stock when creating the product, so re-deducting
- * here would double-count the units sold before cataloging. */
+ * here would double-count the units sold before cataloging.
+ *
+ * The name/size/color/image typed by hand at the register (possibly a
+ * made-up color that doesn't exist anywhere else in the catalog) were only
+ * ever a placeholder for this one sale — once linked, the real product's
+ * own data replaces that snapshot, and category_id/category_name/brand_id/
+ * brand_name (meaningless once product_id/variant_id are known, same as any
+ * other order item) are cleared. */
 export async function linkPendingCatalogItem(req, res, next) {
   try {
     const { itemId } = req.params
@@ -540,15 +547,23 @@ export async function linkPendingCatalogItem(req, res, next) {
       return res.status(404).json({ error: 'Esta línea ya no está pendiente de catálogo' })
     }
 
-    const [variantRows] = await pool.query('SELECT id, product_id FROM product_variants WHERE id = ?', [variantId])
+    const [variantRows] = await pool.query(
+      `SELECT v.id, v.product_id, v.size, v.color_name, p.name AS product_name, p.main_image_url
+       FROM product_variants v
+       JOIN products p ON p.id = v.product_id
+       WHERE v.id = ?`,
+      [variantId]
+    )
     const variant = variantRows[0]
     if (!variant) return res.status(404).json({ error: 'La variante no existe' })
 
-    await pool.query('UPDATE order_items SET product_id = ?, variant_id = ?, linked_at = NOW() WHERE id = ?', [
-      variant.product_id,
-      variant.id,
-      itemId,
-    ])
+    await pool.query(
+      `UPDATE order_items
+       SET product_id = ?, variant_id = ?, product_name = ?, size = ?, color_name = ?, main_image_url = ?,
+           category_id = NULL, category_name = NULL, brand_id = NULL, brand_name = NULL, linked_at = NOW()
+       WHERE id = ?`,
+      [variant.product_id, variant.id, variant.product_name, variant.size, variant.color_name, variant.main_image_url, itemId]
+    )
     const [updatedRows] = await pool.query('SELECT * FROM order_items WHERE id = ?', [itemId])
     res.json(updatedRows[0])
   } catch (err) {
