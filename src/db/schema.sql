@@ -556,6 +556,14 @@ CREATE TABLE IF NOT EXISTS order_items (
   id INT AUTO_INCREMENT PRIMARY KEY,
   order_id INT NOT NULL,
   product_id INT NULL,
+  -- category_id/brand_id + their _name snapshots are only ever filled in
+  -- for a "sin catalogar" line (is_pending_catalog = 1, see below) — a
+  -- normal line keeps these NULL since its category/brand are already
+  -- derivable from product_id when needed.
+  category_id INT NULL,
+  category_name VARCHAR(100) NULL,
+  brand_id INT NULL,
+  brand_name VARCHAR(100) NULL,
   variant_id INT NULL,
   product_name VARCHAR(200) NOT NULL,
   size VARCHAR(30) NULL,
@@ -590,9 +598,19 @@ CREATE TABLE IF NOT EXISTS order_items (
   -- Shown distinctly in Pedidos; naturally can't be confirmed (deducts
   -- stock) until the product is actually restocked.
   is_preorder TINYINT(1) NOT NULL DEFAULT 0,
+  -- Set only by createPosSale's "vender sin catalogar" path (merchandise
+  -- sold before the product existed) — stays 1 forever as a historical
+  -- marker, same spirit as is_preorder. "Still needs linking" is
+  -- is_pending_catalog = 1 AND variant_id IS NULL, not this flag alone —
+  -- see linkPendingCatalogItem, which fills in product_id/variant_id once
+  -- the real product is cataloged, without touching stock.
+  is_pending_catalog TINYINT(1) NOT NULL DEFAULT 0,
+  linked_at TIMESTAMP NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
   CONSTRAINT fk_order_items_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL,
+  CONSTRAINT fk_order_items_category FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL,
+  CONSTRAINT fk_order_items_brand FOREIGN KEY (brand_id) REFERENCES brands(id) ON DELETE SET NULL,
   CONSTRAINT fk_order_items_variant FOREIGN KEY (variant_id) REFERENCES product_variants(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 

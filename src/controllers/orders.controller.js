@@ -386,6 +386,16 @@ export async function createPosSale(req, res, next) {
       return res.status(400).json({ error: 'items is required' })
     }
 
+    // "Vender sin catalogar" — merchandise sold before it's a real product
+    // (see PendingCatalog.tsx). Never carries a variantId/productId of its
+    // own; needs a name and a category to be worth anything once it's
+    // listed for linking later.
+    for (const item of items) {
+      if (item.isPendingCatalog && (item.variantId || item.productId || !item.name || !item.categoryId)) {
+        return res.status(400).json({ error: 'Una línea sin catalogar necesita nombre y categoría, y no puede traer un producto ya existente' })
+      }
+    }
+
     // Same "cliente frecuente" standing discount a WhatsApp order already
     // gets (see createOrder's loyaltyDiscount) — applied per line, on top of
     // whatever manual per-line discount the cashier already typed in.
@@ -447,11 +457,15 @@ export async function createPosSale(req, res, next) {
     for (const item of resolved) {
       const lineDiscount = item.isGift ? (item.discountAmount ?? 0) : (item.discountAmount ?? 0) + loyaltyDiscount
       await pool.query(
-        `INSERT INTO order_items (order_id, product_id, variant_id, product_name, size, color_name, main_image_url, unit_price, quantity, collection_id, collection_name, discount_amount, discount_reason, is_gift)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO order_items (order_id, product_id, category_id, category_name, brand_id, brand_name, variant_id, product_name, size, color_name, main_image_url, unit_price, quantity, collection_id, collection_name, discount_amount, discount_reason, is_gift, is_pending_catalog)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           orderId,
           item.productId ?? null,
+          item.isPendingCatalog ? item.categoryId ?? null : null,
+          item.isPendingCatalog ? item.categoryName ?? null : null,
+          item.isPendingCatalog ? item.brandId ?? null : null,
+          item.isPendingCatalog ? item.brandName ?? null : null,
           item.variantId,
           item.name,
           item.size ?? null,
@@ -464,6 +478,7 @@ export async function createPosSale(req, res, next) {
           lineDiscount,
           loyaltyDiscount > 0 && !item.isGift ? 'Cliente frecuente' : null,
           !!item.isGift,
+          !!item.isPendingCatalog,
         ]
       )
     }
@@ -485,6 +500,90 @@ export async function createPosSale(req, res, next) {
     )
     const [order] = await attachItems(rows)
     res.status(201).json(order)
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** Every "vendí sin catalogar" line still waiting to be connected to a real
+ * product — see linkPendingCatalogItem. Not expected to grow large: it's a
+ * short-lived worklist, not a historical report. */
+export async function getPendingCatalogItems(req, res, next) {
+  try {
+    const [rows] = await pool.query(
+      `SELECT oi.*, o.created_at AS sold_at
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       WHERE oi.is_pending_catalog = 1 AND oi.variant_id IS NULL
+       ORDER BY o.created_at DESC`
+    )
+    res.json(rows)
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** Connects an already-charged "sin catalogar" line to the real product
+ * variant once it's finally cataloged — pure bookkeeping, deliberately
+ * never touches product_variants.stock/stock_movements: the admin already
+ * typed the current real stock when creating the product, so re-deducting
+ * here would double-count the units sold before cataloging. */
+export async function linkPendingCatalogItem(req, res, next) {
+  try {
+    const { itemId } = req.params
+    const { variantId } = req.body
+    if (!variantId) return res.status(400).json({ error: 'variantId is required' })
+
+    const [itemRows] = await pool.query('SELECT * FROM order_items WHERE id = ?', [itemId])
+    const item = itemRows[0]
+    if (!item || !item.is_pending_catalog || item.variant_id != null) {
+      return res.status(404).json({ error: 'Esta línea ya no está pendiente de catálogo' })
+    }
+
+    const [variantRows] = await pool.query('SELECT id, product_id FROM product_variants WHERE id = ?', [variantId])
+    const variant = variantRows[0]
+    if (!variant) return res.status(404).json({ error: 'La variante no existe' })
+
+    await pool.query('UPDATE order_items SET product_id = ?, variant_id = ?, linked_at = NOW() WHERE id = ?', [
+      variant.product_id,
+      variant.id,
+      itemId,
+    ])
+    const [updatedRows] = await pool.query('SELECT * FROM order_items WHERE id = ?', [itemId])
+    res.json(updatedRows[0])
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** Fixes a typo in a still-pending "sin catalogar" line (e.g. the wrong
+ * color) before it gets linked — deliberately excludes unitPrice/quantity,
+ * which are money already collected at the register, not catalog metadata.
+ * The admin's edit form always resends every field (it's a small modal
+ * preloaded with the current values), so this is a full replace of the
+ * snapshot columns, not a partial merge. */
+export async function updatePendingCatalogItem(req, res, next) {
+  try {
+    const { itemId } = req.params
+    const { name, categoryId, categoryName, brandId, brandName, size, colorName } = req.body
+    if (!name || !categoryId) {
+      return res.status(400).json({ error: 'name y categoryId son requeridos' })
+    }
+
+    const [itemRows] = await pool.query('SELECT * FROM order_items WHERE id = ?', [itemId])
+    const item = itemRows[0]
+    if (!item || !item.is_pending_catalog || item.variant_id != null) {
+      return res.status(404).json({ error: 'Esta línea ya no está pendiente de catálogo' })
+    }
+
+    await pool.query(
+      `UPDATE order_items
+       SET product_name = ?, category_id = ?, category_name = ?, brand_id = ?, brand_name = ?, size = ?, color_name = ?
+       WHERE id = ?`,
+      [name, categoryId, categoryName ?? null, brandId ?? null, brandName ?? null, size ?? null, colorName ?? null, itemId]
+    )
+    const [updatedRows] = await pool.query('SELECT * FROM order_items WHERE id = ?', [itemId])
+    res.json(updatedRows[0])
   } catch (err) {
     next(err)
   }

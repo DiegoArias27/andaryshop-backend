@@ -4,6 +4,9 @@ import {
   createPosSale,
   listOrders,
   getAllTimeStats,
+  getPendingCatalogItems,
+  linkPendingCatalogItem,
+  updatePendingCatalogItem,
   getOrder,
   getOrderByToken,
   claimOrder,
@@ -43,6 +46,11 @@ router.get('/mine', requireCustomer, listMyOrders)
 
 router.post('/pos', requireAdmin, createPosSale)
 router.get('/stats/all-time', requireAdmin, getAllTimeStats)
+// Real path segments before /:id below — registered first so Express never
+// mistakes them for an :id (same reason /stats/all-time is already here).
+router.get('/pending-catalog-items', requireAdmin, getPendingCatalogItems)
+router.patch('/items/:itemId/link', requireAdmin, linkPendingCatalogItem)
+router.patch('/items/:itemId', requireAdmin, updatePendingCatalogItem)
 router.get('/', requireAdmin, listOrders)
 router.get('/:id', requireAdmin, getOrder)
 router.put('/:id', requireAdmin, updateOrder)
