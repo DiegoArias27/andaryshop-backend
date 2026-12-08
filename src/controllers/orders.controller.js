@@ -514,7 +514,7 @@ export async function getPendingCatalogItems(req, res, next) {
       `SELECT oi.*, o.created_at AS sold_at
        FROM order_items oi
        JOIN orders o ON o.id = oi.order_id
-       WHERE oi.is_pending_catalog = 1 AND oi.variant_id IS NULL
+       WHERE oi.is_pending_catalog = 1 AND oi.variant_id IS NULL AND o.status != 'cancelled'
        ORDER BY o.created_at DESC`
     )
     res.json(rows)
