@@ -233,17 +233,27 @@ function itemChangeKey(productId, size, colorName) {
   return `${productId ?? ''}|${size ?? ''}|${colorName ?? ''}`
 }
 
-/** "Quitó: X (M, Negro) x1. Agregó: Y (Unitalla) x2. Cambió cantidad de Z
- * de 1 a 3." — shown in Ventas and in the push/notification body so the
- * admin sees exactly what the customer touched, not just "se actualizó"
- * with no detail. Empty string when nothing about the lines themselves
- * changed (e.g. just a price correction with the same garments). */
+/** Returns { summary, diff }: summary is "Quitó: X (M, Negro) x1. Agregó: Y
+ * (Unitalla) x2. Cambió cantidad de Z de 1 a 3." — shown in Ventas and in
+ * the push/notification body so the admin sees exactly what the customer
+ * touched, not just "se actualizó" with no detail. Empty string when
+ * nothing about the lines themselves changed (e.g. just a price correction
+ * with the same garments). diff ({ added, removed }) is the same
+ * added/removed lines as structured data instead of prose — stored
+ * alongside as last_edit_diff_json so the admin's item list can actually
+ * render which row is new (added) and show a dimmed "ghost" row for
+ * whatever's gone (removed) now that replaceOrderItems has wiped it —
+ * plain text can't do either, since two rows here can share the exact same
+ * name/size/color (each physical piece is its own product row). */
 function summarizeItemChanges(oldRows, newItems) {
+  function lineOf(name, size, colorName, quantity, productId, image) {
+    return { productId, name, size, colorName, quantity, image }
+  }
   const oldByKey = new Map(
-    oldRows.map((r) => [itemChangeKey(r.product_id, r.size, r.color_name), { name: r.product_name, size: r.size, colorName: r.color_name, quantity: r.quantity }])
+    oldRows.map((r) => [itemChangeKey(r.product_id, r.size, r.color_name), lineOf(r.product_name, r.size, r.color_name, r.quantity, r.product_id, r.main_image_url)])
   )
   const newByKey = new Map(
-    newItems.map((i) => [itemChangeKey(i.productId, i.size, i.colorName), { name: i.productName, size: i.size, colorName: i.colorName, quantity: i.quantity }])
+    newItems.map((i) => [itemChangeKey(i.productId, i.size, i.colorName), lineOf(i.productName, i.size, i.colorName, i.quantity, i.productId, i.mainImageUrl ?? null)])
   )
 
   function describe(line) {
@@ -251,23 +261,32 @@ function summarizeItemChanges(oldRows, newItems) {
     return variant ? `${line.name} (${variant})` : line.name
   }
 
+  const removedText = []
+  const addedText = []
+  const changedQty = []
   const removed = []
   const added = []
-  const changedQty = []
   for (const [key, old] of oldByKey) {
     const next = newByKey.get(key)
-    if (!next) removed.push(`${describe(old)} x${old.quantity}`)
-    else if (next.quantity !== old.quantity) changedQty.push(`${describe(old)} de ${old.quantity} a ${next.quantity}`)
+    if (!next) {
+      removedText.push(`${describe(old)} x${old.quantity}`)
+      removed.push(old)
+    } else if (next.quantity !== old.quantity) {
+      changedQty.push(`${describe(old)} de ${old.quantity} a ${next.quantity}`)
+    }
   }
   for (const [key, next] of newByKey) {
-    if (!oldByKey.has(key)) added.push(`${describe(next)} x${next.quantity}`)
+    if (!oldByKey.has(key)) {
+      addedText.push(`${describe(next)} x${next.quantity}`)
+      added.push(next)
+    }
   }
 
   const parts = []
-  if (removed.length > 0) parts.push(`Quitó: ${removed.join(', ')}`)
-  if (added.length > 0) parts.push(`Agregó: ${added.join(', ')}`)
+  if (removedText.length > 0) parts.push(`Quitó: ${removedText.join(', ')}`)
+  if (addedText.length > 0) parts.push(`Agregó: ${addedText.join(', ')}`)
   if (changedQty.length > 0) parts.push(`Cambió cantidad de ${changedQty.join(', ')}`)
-  return parts.join('. ')
+  return { summary: parts.join('. '), diff: { added, removed } }
 }
 
 /** Lets the person holding a /pedido/:token link edit their OWN pending
@@ -334,11 +353,15 @@ export async function updateMyOrderItems(req, res, next) {
       if (!result.ok) return res.status(400).json({ error: result.error, insufficient: result.insufficient })
     }
 
-    const changeSummary = summarizeItemChanges(orderWithOldItems.items, resolved)
+    const { summary: changeSummary, diff } = summarizeItemChanges(orderWithOldItems.items, resolved)
 
     await replaceOrderItems(order.id, resolved)
     if (changeSummary) {
-      await pool.query('UPDATE orders SET last_edit_note = ? WHERE id = ?', [changeSummary, order.id])
+      await pool.query('UPDATE orders SET last_edit_note = ?, last_edit_diff_json = ? WHERE id = ?', [
+        changeSummary,
+        JSON.stringify(diff),
+        order.id,
+      ])
     }
 
     await createNotification({

@@ -509,6 +509,14 @@ CREATE TABLE IF NOT EXISTS orders (
   -- e.g. "Quitó: X x1. Agregó: Y x2." — shown in the admin's Ventas so a
   -- change is visible there, not just in the transient notification.
   last_edit_note TEXT NULL,
+  -- Structured twin of last_edit_note — { added: [...], removed: [...] },
+  -- each entry {productId,name,size,colorName,quantity,image} — lets the
+  -- admin's item list actually render what changed (which exact row was
+  -- added, a dimmed "ghost" row for whatever was removed/replaced), not
+  -- just read it as prose. Same scope as last_edit_note (only the latest
+  -- edit; a removed line has no order_items row left to mark once
+  -- replaceOrderItems wipes it, so it has to live here instead).
+  last_edit_diff_json JSON NULL,
   -- 'whatsapp' = customer-sent order (Enviar pedido/Avisarme); 'pos' = rung
   -- up in-person from Punto de venta, already 'confirmed' the moment it's
   -- created (see createPosSale).
