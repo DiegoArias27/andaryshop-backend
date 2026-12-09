@@ -8,6 +8,7 @@ import {
   deleteProduct,
   bulkDeleteProducts,
   addProductImages,
+  checkSimilarImages,
   updateProductImage,
   reorderProductImages,
   deleteProductImage,
@@ -39,6 +40,7 @@ router.put('/:id', requireAdmin, updateProduct)
 router.delete('/:id', requireAdmin, deleteProduct)
 
 router.post('/:id/images', requireAdmin, addProductImages)
+router.post('/images/similar', requireAdmin, checkSimilarImages)
 router.put('/:id/images/reorder', requireAdmin, reorderProductImages)
 router.put('/images/:imageId', requireAdmin, updateProductImage)
 router.delete('/images/:imageId', requireAdmin, deleteProductImage)

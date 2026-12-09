@@ -3,6 +3,17 @@ import { slugify } from '../utils/slugify.js'
 import { deleteR2ObjectByUrl } from '../utils/r2Cleanup.js'
 import { deriveThumbUrl } from '../utils/imageVariants.js'
 
+// Every URL passed here was already uploaded through uploadImage (or picked
+// from the "elegir de la galería" list of past uploads), so it already has
+// a row in media_library with whatever phash was computed for it then —
+// this just carries that over onto the product_images row being created, so
+// checkSimilarImages' scan never has to touch media_library itself.
+async function phashMapForUrls(urls) {
+  if (urls.length === 0) return new Map()
+  const [rows] = await pool.query('SELECT url, phash FROM media_library WHERE url IN (?)', [urls])
+  return new Map(rows.map((r) => [r.url, r.phash]))
+}
+
 // The admin can legitimately want many products sharing the same display
 // name (e.g. the same shirt in several colors, kept as separate products
 // instead of variants) — slugify() alone would collide on products.slug's
@@ -262,17 +273,19 @@ export async function createProduct(req, res, next) {
 
     const productId = result.insertId
 
+    const phashByUrl = await phashMapForUrls([mainImageUrl, ...(Array.isArray(images) ? images : [])].filter(Boolean))
+
     if (mainImageUrl) {
       await pool.query(
-        'INSERT INTO product_images (product_id, image_url, thumb_url, sort_order) VALUES (?, ?, ?, -1)',
-        [productId, mainImageUrl, deriveThumbUrl(mainImageUrl)]
+        'INSERT INTO product_images (product_id, image_url, thumb_url, phash, sort_order) VALUES (?, ?, ?, ?, -1)',
+        [productId, mainImageUrl, deriveThumbUrl(mainImageUrl), phashByUrl.get(mainImageUrl) ?? null]
       )
     }
 
     if (Array.isArray(images) && images.length > 0) {
-      const values = images.map((url, index) => [productId, url, deriveThumbUrl(url), index])
+      const values = images.map((url, index) => [productId, url, deriveThumbUrl(url), phashByUrl.get(url) ?? null, index])
       await pool.query(
-        'INSERT INTO product_images (product_id, image_url, thumb_url, sort_order) VALUES ?',
+        'INSERT INTO product_images (product_id, image_url, thumb_url, phash, sort_order) VALUES ?',
         [values]
       )
     }
@@ -397,19 +410,76 @@ export async function addProductImages(req, res, next) {
     )
     const maxOrder = maxRows[0].maxOrder
 
+    const urls = images.map((entry) => (typeof entry === 'string' ? entry : entry.url))
+    const phashByUrl = await phashMapForUrls(urls)
+
     const values = images.map((entry, index) => {
       const url = typeof entry === 'string' ? entry : entry.url
       const colorName = typeof entry === 'string' ? null : entry.colorName ?? null
-      return [id, url, deriveThumbUrl(url), colorName, maxOrder + 1 + index]
+      return [id, url, deriveThumbUrl(url), phashByUrl.get(url) ?? null, colorName, maxOrder + 1 + index]
     })
     await pool.query(
-      'INSERT INTO product_images (product_id, image_url, thumb_url, color_name, sort_order) VALUES ?',
+      'INSERT INTO product_images (product_id, image_url, thumb_url, phash, color_name, sort_order) VALUES ?',
       [values]
     )
     await syncMainImage(id)
 
     const [rows] = await pool.query('SELECT * FROM product_images WHERE product_id = ? ORDER BY sort_order ASC', [id])
     res.status(201).json(rows)
+  } catch (err) {
+    next(err)
+  }
+}
+
+// How different two dHashes can be (out of 64 bits) and still count as
+// "parecido" — checked against the whole real catalog instead of guessing,
+// because every product's photos share the same studio background/pose
+// here, which a coarse hash like this can mistake for the photos
+// themselves being alike. Every cross-product pair at distance 0 (55 of
+// them) turned out to be the literal same file attached to two product
+// rows; every pair above that (103 checked, up to distance 7) was a
+// genuinely different photo despite the close hash. There's no middle
+// ground on this catalog where "same garment, photographed again" reliably
+// scores closer than "different garment, same background" — so 0 is the
+// only value with no observed false positives; this realistically only
+// catches the same photo file reused across products, not a second photo
+// of the same piece from a different angle. Still shown as a dismissable
+// "se parece a" list, never a hard block.
+const PHASH_SIMILARITY_THRESHOLD = 0
+
+/** Scans every OTHER product's photos for one matching any of this
+ * product's current gallery (see GalleryManager) — catches a garment
+ * that's already catalogued even though its name says nothing (names are
+ * usually auto-generated from categoría+marca, so unrelated pieces
+ * routinely share the exact same name; see uniqueProductSlug above). See
+ * PHASH_SIMILARITY_THRESHOLD for why this only reliably catches the same
+ * photo file reused, not a second photo of the same piece. */
+export async function checkSimilarImages(req, res, next) {
+  try {
+    const { phashes, excludeProductId } = req.body
+    if (!Array.isArray(phashes) || !excludeProductId) {
+      return res.status(400).json({ error: 'phashes array and excludeProductId are required' })
+    }
+    const validHashes = phashes.filter((h) => h != null && h !== '')
+    if (validHashes.length === 0) return res.json([])
+
+    const distanceExprs = validHashes.map(() => 'BIT_COUNT(pi.phash ^ ?)')
+    const distanceExpr = distanceExprs.length > 1 ? `LEAST(${distanceExprs.join(', ')})` : distanceExprs[0]
+
+    const [rows] = await pool.query(
+      `SELECT pi.product_id AS productId, p.name AS productName, p.is_active AS isActive,
+              p.main_image_url AS mainImageUrl, p.price,
+              MIN(${distanceExpr}) AS distance
+       FROM product_images pi
+       JOIN products p ON p.id = pi.product_id
+       WHERE pi.phash IS NOT NULL AND pi.product_id != ?
+       GROUP BY pi.product_id, p.name, p.is_active, p.main_image_url, p.price
+       HAVING distance <= ?
+       ORDER BY distance ASC
+       LIMIT 10`,
+      [...validHashes, excludeProductId, PHASH_SIMILARITY_THRESHOLD]
+    )
+    res.json(rows)
   } catch (err) {
     next(err)
   }

@@ -145,6 +145,10 @@ CREATE TABLE IF NOT EXISTS product_images (
   image_url VARCHAR(500) NOT NULL,
   -- Small catalog/list-grid companion to image_url — see products.main_thumb_url.
   thumb_url VARCHAR(500) NULL,
+  -- Copied from media_library.phash when this photo was attached — see
+  -- migration 026 and checkSimilarImages. NULL for a photo attached before
+  -- that migration, until the backfill script fills it in.
+  phash BIGINT UNSIGNED NULL,
   -- NULL = shown for every color that has no dedicated photos of its own.
   color_name VARCHAR(60) NULL,
   sort_order INT NOT NULL DEFAULT 0,
@@ -476,6 +480,10 @@ CREATE TABLE IF NOT EXISTS wholesale_tiers (
 CREATE TABLE IF NOT EXISTS media_library (
   id INT AUTO_INCREMENT PRIMARY KEY,
   url VARCHAR(500) NOT NULL,
+  -- Perceptual hash (dHash) of this photo, see utils/imageHash.js — copied
+  -- into product_images.phash when the photo is actually attached to a
+  -- product, which is what the "¿ya existe esta prenda?" check scans.
+  phash BIGINT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
