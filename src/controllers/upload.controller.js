@@ -6,7 +6,6 @@ import { env } from '../config/env.js'
 import { pool } from '../config/db.js'
 import { THUMB_MAX_DIMENSION, THUMB_QUALITY, deriveThumbUrl } from '../utils/imageVariants.js'
 import { deleteR2ObjectByUrl } from '../utils/r2Cleanup.js'
-import { computeDHash } from '../utils/imageHash.js'
 
 // The longest side a stored photo ever needs — comfortably larger than any
 // spot it's displayed at on the site, so nothing looks soft, but it stops a
@@ -40,14 +39,6 @@ export async function uploadImage(req, res, next) {
       contentType = 'image/webp'
       ext = 'webp'
     }
-
-    // Best-effort from the ORIGINAL bytes (not the re-encoded `body`) so an
-    // animated GIF's own skip-re-encoding path still gets hashed the same
-    // way — sharp just reads its first frame. Never fails the upload itself
-    // over a format it can't decode (a few corrupt/odd uploads existed
-    // before this feature did); those just stay unmatched in the
-    // "parecido a" check, same as before it existed.
-    const phash = await computeDHash(req.file.buffer).catch(() => null)
 
     const key = `products/${randomUUID()}.${ext}`
 
@@ -87,7 +78,7 @@ export async function uploadImage(req, res, next) {
     // Best-effort — the upload itself already succeeded, so a logging
     // failure here shouldn't fail the request (the image just won't show up
     // in the "elegir de la galería" picker later).
-    pool.query('INSERT INTO media_library (url, phash) VALUES (?, ?)', [url, phash === null ? null : phash.toString()]).catch(() => {})
+    pool.query('INSERT INTO media_library (url) VALUES (?)', [url]).catch(() => {})
     res.status(201).json({ url, thumbUrl, key })
   } catch (err) {
     next(err)

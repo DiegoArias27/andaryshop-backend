@@ -22,16 +22,6 @@ export const pool = mysql.createPool({
   connectionLimit: 10,
   queueLimit: 0,
   dateStrings: true,
-  // Without this, mysql2 reads a BIGINT (product_images.phash,
-  // media_library.phash — currently the only BIGINT columns in the schema)
-  // back as a lossy JS number once it passes Number.MAX_SAFE_INTEGER, which
-  // a 64-bit hash routinely does — corrupting it silently instead of
-  // throwing, so every phash comparison would quietly stop matching. Forces
-  // it to come back as the exact decimal string instead (same shape
-  // DECIMAL columns like price already come back as, so nothing downstream
-  // of THOSE changes).
-  supportBigNumbers: true,
-  bigNumberStrings: true,
   // Controls how a plain JS Date object gets serialized when passed
   // straight in as a query parameter (e.g. `new Date()` for period_to) —
   // independent from dateStrings above, which only governs the read side.
