@@ -110,11 +110,40 @@ function orderRevenue(order, outOfStock = new Set()) {
   return Math.max(0, gross - Number(order.discount_amount))
 }
 
+// A WhatsApp order this stale, still untouched since creation (never even
+// reached fulfillment_status 'missing' -> anything else), is almost
+// certainly one where the customer never actually sent the WhatsApp message
+// — a real one gets SOME admin reaction well within two days. GHOST_LIMIT
+// gives one free pass (their first stale order alone never blocks anything)
+// before a second one in a row starts refusing new orders from that IP —
+// loose enough that a handful of customers briefly sharing one IP (same
+// WiFi) is very unlikely to trip it by accident.
+const GHOST_STALE_HOURS = 48
+const GHOST_LIMIT = 2
+
 export async function createOrder(req, res, next) {
   try {
     const { items, notes = null } = req.body
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ error: 'items is required' })
+    }
+
+    const ipAddress = req.ip ?? null
+    if (ipAddress) {
+      const [[{ ghostCount }]] = await pool.query(
+        `SELECT COUNT(*) AS ghostCount FROM orders
+         WHERE ip_address = ? AND source = 'whatsapp' AND status = 'pending'
+           AND (fulfillment_status IS NULL OR fulfillment_status = 'missing')
+           AND created_at < NOW() - INTERVAL ? HOUR`,
+        [ipAddress, GHOST_STALE_HOURS]
+      )
+      if (ghostCount >= GHOST_LIMIT) {
+        return res.status(403).json({
+          error: 'ghost_orders_blocked',
+          message:
+            'Tus pedidos anteriores no se pudieron procesar porque nunca llegó tu mensaje de WhatsApp. Escríbenos directo por WhatsApp para poder ayudarte con tu pedido.',
+        })
+      }
     }
 
     const customerId = tryGetCustomerId(req)
@@ -130,8 +159,8 @@ export async function createOrder(req, res, next) {
 
     const publicToken = generatePublicToken()
     const [orderResult] = await pool.query(
-      "INSERT INTO orders (customer_id, notes, public_token, fulfillment_status) VALUES (?, ?, ?, 'missing')",
-      [customerId, notes, publicToken]
+      "INSERT INTO orders (customer_id, notes, public_token, fulfillment_status, ip_address) VALUES (?, ?, ?, 'missing', ?)",
+      [customerId, notes, publicToken, ipAddress]
     )
     const orderId = orderResult.insertId
 

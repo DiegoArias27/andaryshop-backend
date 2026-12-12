@@ -537,6 +537,13 @@ CREATE TABLE IF NOT EXISTS orders (
   -- order that never went through a real customer account. NULL shows
   -- "Cliente" as a placeholder; independent of `customers.name`.
   guest_name VARCHAR(190) NULL,
+  -- Captured from the request (req.ip, behind Railway's trusted proxy hop —
+  -- see server.js's `trust proxy`) when a WhatsApp order is created. Lets
+  -- createOrder spot a repeat "ghost" submitter whose past orders sat
+  -- untouched because the WhatsApp message never actually arrived. NULL for
+  -- a POS sale (no browser request behind it) or an order from before this
+  -- column existed.
+  ip_address VARCHAR(45) NULL,
   -- Admin-tracked fulfillment progress for a WhatsApp order (a POS sale is
   -- already paid and handed over at creation, so this stays NULL for
   -- those) — separate from `payment_method`, which only gets set once the
