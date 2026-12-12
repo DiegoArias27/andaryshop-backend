@@ -133,8 +133,10 @@ export async function createOrder(req, res, next) {
       const [[{ ghostCount }]] = await pool.query(
         `SELECT COUNT(*) AS ghostCount FROM orders
          WHERE ip_address = ? AND source = 'whatsapp' AND status = 'pending'
-           AND (fulfillment_status IS NULL OR fulfillment_status = 'missing')
-           AND created_at < NOW() - INTERVAL ? HOUR`,
+           AND (
+             marked_uncontacted = 1
+             OR ((fulfillment_status IS NULL OR fulfillment_status = 'missing') AND created_at < NOW() - INTERVAL ? HOUR)
+           )`,
         [ipAddress, GHOST_STALE_HOURS]
       )
       if (ghostCount >= GHOST_LIMIT) {
@@ -1233,6 +1235,31 @@ export async function updateOrderName(req, res, next) {
     const { id } = req.params
     const { name } = req.body
     const [result] = await pool.query('UPDATE orders SET guest_name = ? WHERE id = ?', [name || null, id])
+    if (result.affectedRows === 0) return res.status(404).json({ error: 'Order not found' })
+
+    const [rows] = await pool.query(
+      `SELECT o.*, c.name AS customer_name, c.phone AS customer_phone
+       FROM orders o LEFT JOIN customers c ON c.id = o.customer_id
+       WHERE o.id = ?`,
+      [id]
+    )
+    const [order] = await attachItems(rows)
+    res.json(order)
+  } catch (err) {
+    next(err)
+  }
+}
+
+// Manual override for the same "nunca llegó el WhatsApp" signal Orders.tsx
+// otherwise infers automatically from staleness alone (see
+// UNCONTACTED_STALE_HOURS there) — lets the admin flag it right away instead
+// of waiting out that clock. Feeds the same ghost_orders_blocked count as
+// the automatic case (see createOrder above).
+export async function updateUncontacted(req, res, next) {
+  try {
+    const { id } = req.params
+    const { uncontacted } = req.body
+    const [result] = await pool.query('UPDATE orders SET marked_uncontacted = ? WHERE id = ?', [uncontacted ? 1 : 0, id])
     if (result.affectedRows === 0) return res.status(404).json({ error: 'Order not found' })
 
     const [rows] = await pool.query(

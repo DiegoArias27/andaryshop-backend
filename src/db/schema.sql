@@ -544,6 +544,12 @@ CREATE TABLE IF NOT EXISTS orders (
   -- a POS sale (no browser request behind it) or an order from before this
   -- column existed.
   ip_address VARCHAR(45) NULL,
+  -- Set by hand from the admin's Ventas page (see updateUncontacted) when
+  -- the admin already knows — before the automatic 48h-stale check in
+  -- Orders.tsx would even flag it — that this pending order's WhatsApp
+  -- message never arrived either. Counts the same as the automatic case
+  -- toward createOrder's ghost_orders_blocked check.
+  marked_uncontacted TINYINT(1) NOT NULL DEFAULT 0,
   -- Admin-tracked fulfillment progress for a WhatsApp order (a POS sale is
   -- already paid and handed over at creation, so this stays NULL for
   -- those) — separate from `payment_method`, which only gets set once the

@@ -16,6 +16,7 @@ import {
   updateOrder,
   updateOrderPhone,
   updateOrderName,
+  updateUncontacted,
   updateFulfillmentStatus,
   confirmOrder,
   cancelOrder,
@@ -58,6 +59,7 @@ router.get('/:id', requireAdmin, getOrder)
 router.put('/:id', requireAdmin, updateOrder)
 router.patch('/:id/phone', requireAdmin, updateOrderPhone)
 router.patch('/:id/name', requireAdmin, updateOrderName)
+router.patch('/:id/uncontacted', requireAdmin, updateUncontacted)
 router.patch('/:id/fulfillment-status', requireAdmin, updateFulfillmentStatus)
 router.post('/:id/confirm', requireAdmin, confirmOrder)
 router.post('/:id/cancel', requireAdmin, cancelOrder)
