@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import {
   createOrder,
+  getMyUncontactedOrder,
   createPosSale,
   listOrders,
   getAllTimeStats,
@@ -30,6 +31,9 @@ const router = Router()
 // Public — hit right when a customer clicks "Enviar pedido por WhatsApp",
 // guest or logged in.
 router.post('/', orderRateLimit, createOrder)
+// Public, keyed by the caller's own IP alone — see getMyUncontactedOrder.
+// A real path segment, registered before /:id below for the usual reason.
+router.get('/my-uncontacted', getMyUncontactedOrder)
 // Public too — anyone holding the link (see createOrder's returned token)
 // can view that one order's status, no login needed. /:token has its own
 // path segment (/public/...) so it never collides with the admin-only

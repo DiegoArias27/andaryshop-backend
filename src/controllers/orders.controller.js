@@ -121,6 +121,16 @@ function orderRevenue(order, outOfStock = new Set()) {
 const GHOST_STALE_HOURS = 48
 const GHOST_LIMIT = 2
 
+// Shared by createOrder's block check and getMyUncontactedOrder's reminder
+// banner below — same definition of "this one's WhatsApp message never
+// arrived" either way, just two different reactions to it (refuse a NEW
+// order vs. nudge about an OLD one). Needs its own `?` for GHOST_STALE_HOURS
+// wherever it's spliced in.
+const GHOST_CONDITION_SQL = `(
+             marked_uncontacted = 1
+             OR ((fulfillment_status IS NULL OR fulfillment_status = 'missing') AND created_at < NOW() - INTERVAL ? HOUR)
+           )`
+
 export async function createOrder(req, res, next) {
   try {
     const { items, notes = null } = req.body
@@ -133,10 +143,7 @@ export async function createOrder(req, res, next) {
       const [[{ ghostCount }]] = await pool.query(
         `SELECT COUNT(*) AS ghostCount FROM orders
          WHERE ip_address = ? AND source = 'whatsapp' AND status = 'pending'
-           AND (
-             marked_uncontacted = 1
-             OR ((fulfillment_status IS NULL OR fulfillment_status = 'missing') AND created_at < NOW() - INTERVAL ? HOUR)
-           )`,
+           AND ${GHOST_CONDITION_SQL}`,
         [ipAddress, GHOST_STALE_HOURS]
       )
       if (ghostCount >= GHOST_LIMIT) {
@@ -211,6 +218,34 @@ export async function createOrder(req, res, next) {
     }).catch((err) => console.error('[orders] notification failed', err))
 
     res.status(201).json({ id: orderId, token: publicToken })
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** Public, keyed only by the caller's own IP (no token, no login) — lets the
+ * storefront show a "contáctanos por tu pedido #X" reminder banner to
+ * whoever's device this is, the moment they land on the site again, instead
+ * of only ever reacting once they try to place ANOTHER order (see
+ * createOrder's ghost_orders_blocked). Deliberately returns just the bare
+ * order id, nothing else — NOT the public_token (that would hand a shared-IP
+ * stranger, e.g. the same office WiFi, a real customer's order detail and
+ * self-service editor) and nothing from the order content itself. */
+export async function getMyUncontactedOrder(req, res, next) {
+  try {
+    const ipAddress = req.ip ?? null
+    if (!ipAddress) return res.status(204).end()
+
+    const [rows] = await pool.query(
+      `SELECT id FROM orders
+       WHERE ip_address = ? AND source = 'whatsapp' AND status = 'pending'
+         AND ${GHOST_CONDITION_SQL}
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [ipAddress, GHOST_STALE_HOURS]
+    )
+    if (rows.length === 0) return res.status(204).end()
+    res.json({ id: rows[0].id })
   } catch (err) {
     next(err)
   }
