@@ -39,6 +39,16 @@ async function publicOrderFields(order) {
     id: order.id,
     token: order.public_token,
     status: order.status,
+    // Same "WhatsApp message never arrived" signal as the admin's own "Sin
+    // contacto" badge (Orders.tsx's isUncontacted) and createOrder's
+    // ghost_orders_blocked — shown on the customer's own tracking page (see
+    // OrderStatus.tsx) as a nudge to actually send that message, instead of
+    // leaking the raw marked_uncontacted flag or the 48h threshold itself.
+    uncontacted:
+      order.status === 'pending' &&
+      (!!order.marked_uncontacted ||
+        ((order.fulfillment_status ?? 'missing') === 'missing' &&
+          Date.now() - new Date(order.created_at).getTime() > GHOST_STALE_HOURS * 60 * 60 * 1000)),
     // Shown instead of a bare "Cancelado" on the tracking page when present
     // — see cancelOrder.
     cancelReason: order.cancel_reason,
@@ -458,6 +468,30 @@ export async function listMyOrders(req, res, next) {
     const [rows] = await pool.query(
       'SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC LIMIT 100',
       [req.customer.sub]
+    )
+    const orders = await attachItems(rows)
+    res.json(await Promise.all(orders.map(publicOrderFields)))
+  } catch (err) {
+    next(err)
+  }
+}
+
+/** Same idea as listMyOrders, for a guest who's never logged in — Mis
+ * pedidos otherwise had no way to show a guest their own past orders at
+ * all (only the single /pedido/:token link from each order's own WhatsApp
+ * message). Public, keyed only by X-Device-Id (same id createOrder already
+ * stamps every order with, see getDeviceId on the frontend) — ties the list
+ * to this browser, not an account, so it's gone if the customer switches
+ * devices or clears storage, same tradeoff as the size-preference/cart
+ * already kept client-side for a guest. */
+export async function listMyOrdersByDevice(req, res, next) {
+  try {
+    const deviceId = req.get('X-Device-Id') || null
+    if (!deviceId) return res.json([])
+
+    const [rows] = await pool.query(
+      "SELECT * FROM orders WHERE device_id = ? AND source = 'whatsapp' ORDER BY created_at DESC LIMIT 100",
+      [deviceId]
     )
     const orders = await attachItems(rows)
     res.json(await Promise.all(orders.map(publicOrderFields)))

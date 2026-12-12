@@ -14,6 +14,7 @@ import {
   claimOrder,
   updateMyOrderItems,
   listMyOrders,
+  listMyOrdersByDevice,
   updateOrder,
   updateOrderPhone,
   updateOrderName,
@@ -49,6 +50,9 @@ router.patch('/public/:token/items', orderRateLimit, updateMyOrderItems)
 // A real path segment before /:id below — registered first so Express
 // never mistakes "mine" for an :id.
 router.get('/mine', requireCustomer, listMyOrders)
+// Public, keyed by X-Device-Id alone — see listMyOrdersByDevice. A guest's
+// equivalent of /mine above, for Account.tsx's AuthGate.
+router.get('/mine-by-device', listMyOrdersByDevice)
 
 router.post('/pos', requireAdmin, createPosSale)
 router.get('/stats/all-time', requireAdmin, getAllTimeStats)
