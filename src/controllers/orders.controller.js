@@ -115,9 +115,8 @@ function orderRevenue(order, outOfStock = new Set()) {
 // certainly one where the customer never actually sent the WhatsApp message
 // — a real one gets SOME admin reaction well within two days. GHOST_LIMIT
 // gives one free pass (their first stale order alone never blocks anything)
-// before a second one in a row starts refusing new orders from that IP —
-// loose enough that a handful of customers briefly sharing one IP (same
-// WiFi) is very unlikely to trip it by accident.
+// before a second one in a row starts refusing new orders from the same
+// device.
 const GHOST_STALE_HOURS = 48
 const GHOST_LIMIT = 2
 
@@ -139,12 +138,13 @@ export async function createOrder(req, res, next) {
     }
 
     const ipAddress = req.ip ?? null
-    if (ipAddress) {
+    const deviceId = req.get('X-Device-Id') || null
+    if (deviceId) {
       const [[{ ghostCount }]] = await pool.query(
         `SELECT COUNT(*) AS ghostCount FROM orders
-         WHERE ip_address = ? AND source = 'whatsapp' AND status = 'pending'
+         WHERE device_id = ? AND source = 'whatsapp' AND status = 'pending'
            AND ${GHOST_CONDITION_SQL}`,
-        [ipAddress, GHOST_STALE_HOURS]
+        [deviceId, GHOST_STALE_HOURS]
       )
       if (ghostCount >= GHOST_LIMIT) {
         return res.status(403).json({
@@ -168,8 +168,8 @@ export async function createOrder(req, res, next) {
 
     const publicToken = generatePublicToken()
     const [orderResult] = await pool.query(
-      "INSERT INTO orders (customer_id, notes, public_token, fulfillment_status, ip_address) VALUES (?, ?, ?, 'missing', ?)",
-      [customerId, notes, publicToken, ipAddress]
+      "INSERT INTO orders (customer_id, notes, public_token, fulfillment_status, ip_address, device_id) VALUES (?, ?, ?, 'missing', ?, ?)",
+      [customerId, notes, publicToken, ipAddress, deviceId]
     )
     const orderId = orderResult.insertId
 
@@ -223,26 +223,28 @@ export async function createOrder(req, res, next) {
   }
 }
 
-/** Public, keyed only by the caller's own IP (no token, no login) — lets the
- * storefront show a "contáctanos por tu pedido #X" reminder banner to
- * whoever's device this is, the moment they land on the site again, instead
- * of only ever reacting once they try to place ANOTHER order (see
- * createOrder's ghost_orders_blocked). Deliberately returns just the bare
- * order id, nothing else — NOT the public_token (that would hand a shared-IP
- * stranger, e.g. the same office WiFi, a real customer's order detail and
- * self-service editor) and nothing from the order content itself. */
+/** Public, keyed only by the caller's own X-Device-Id (no token, no login)
+ * — lets the storefront show a "contáctanos por tu pedido #X" reminder
+ * banner to whoever's browser this is, the moment they land on the site
+ * again, instead of only ever reacting once they try to place ANOTHER order
+ * (see createOrder's ghost_orders_blocked). device_id, not ip_address, so
+ * someone else on the same WiFi never gets someone else's reminder.
+ * Deliberately returns just the bare order id, nothing else — NOT the
+ * public_token (that would hand whoever reads this device's id a real
+ * customer's order detail and self-service editor) and nothing from the
+ * order content itself. */
 export async function getMyUncontactedOrder(req, res, next) {
   try {
-    const ipAddress = req.ip ?? null
-    if (!ipAddress) return res.status(204).end()
+    const deviceId = req.get('X-Device-Id') || null
+    if (!deviceId) return res.status(204).end()
 
     const [rows] = await pool.query(
       `SELECT id FROM orders
-       WHERE ip_address = ? AND source = 'whatsapp' AND status = 'pending'
+       WHERE device_id = ? AND source = 'whatsapp' AND status = 'pending'
          AND ${GHOST_CONDITION_SQL}
        ORDER BY created_at DESC
        LIMIT 1`,
-      [ipAddress, GHOST_STALE_HOURS]
+      [deviceId, GHOST_STALE_HOURS]
     )
     if (rows.length === 0) return res.status(204).end()
     res.json({ id: rows[0].id })

@@ -544,6 +544,14 @@ CREATE TABLE IF NOT EXISTS orders (
   -- a POS sale (no browser request behind it) or an order from before this
   -- column existed.
   ip_address VARCHAR(45) NULL,
+  -- Random id the frontend generates once per browser and keeps in
+  -- localStorage (see getDeviceId) — sent as the X-Device-Id header on
+  -- every request. What createOrder's ghost-order check and
+  -- getMyUncontactedOrder actually match on, NOT ip_address: several
+  -- customers sharing one WiFi/IP would otherwise get lumped together as
+  -- "the same person". NULL for a POS sale or a request from before this
+  -- column existed (or with localStorage blocked).
+  device_id VARCHAR(64) NULL,
   -- Set by hand from the admin's Ventas page (see updateUncontacted) when
   -- the admin already knows — before the automatic 48h-stale check in
   -- Orders.tsx would even flag it — that this pending order's WhatsApp
