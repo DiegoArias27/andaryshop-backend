@@ -1195,6 +1195,7 @@ export async function updateOrder(req, res, next) {
     }
 
     if (Array.isArray(items)) {
+      const [oldItems] = await pool.query('SELECT * FROM order_items WHERE order_id = ?', [id])
       if ((existingOrder.fulfillment_status ?? 'missing') !== 'missing') {
         // replaceOrderItems below wipes order_items wholesale, and
         // returns.order_item_id cascades on delete — editing on top of an
@@ -1206,11 +1207,24 @@ export async function updateOrder(req, res, next) {
             .status(400)
             .json({ error: 'Esta venta ya tiene una devolución o cambio registrado — usa Devolución/Cambio en vez de editar las prendas directamente.' })
         }
-        const [oldItems] = await pool.query('SELECT * FROM order_items WHERE order_id = ?', [id])
         const result = await reconcileItemStock(toStockRows(oldItems), toStockRows(items), req.admin?.email, id)
         if (!result.ok) return res.status(400).json({ error: result.error, insufficient: result.insufficient })
       }
       await replaceOrderItems(id, items)
+
+      // Same "what changed" tracking updateMyOrderItems already does for a
+      // customer's own self-service edit — reused here so an admin swapping
+      // one garment for another (quitar + agregar, same shape as a
+      // "cambio") shows the exact same small Agregado/Quitado tags in the
+      // item list, instead of this edit path leaving no trace at all.
+      const { summary: changeSummary, diff } = summarizeItemChanges(oldItems, items)
+      if (changeSummary) {
+        await pool.query('UPDATE orders SET last_edit_note = ?, last_edit_diff_json = ? WHERE id = ?', [
+          changeSummary,
+          JSON.stringify(diff),
+          id,
+        ])
+      }
     }
 
     const [rows] = await pool.query(
