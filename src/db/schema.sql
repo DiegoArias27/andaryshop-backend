@@ -169,6 +169,16 @@ CREATE TABLE IF NOT EXISTS product_variants (
   UNIQUE KEY uq_product_size_color (product_id, size, color_name)
 ) ENGINE=InnoDB;
 
+-- The admin's "Talla" dropdown's own editable, orderable list of options —
+-- product_variants.size above stays free text, so renaming/deleting an
+-- option here never touches an existing variant.
+CREATE TABLE IF NOT EXISTS size_options (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(20) NOT NULL UNIQUE,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 -- A small, reusable catalog of free-form labels ("Oferta", "Edición
 -- limitada"...) the admin creates once and applies to any number of
 -- products — shown as a chip on the storefront (see ProductCard/

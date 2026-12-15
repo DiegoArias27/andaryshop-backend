@@ -9,6 +9,7 @@ import { authRateLimit } from './middleware/rateLimit.js'
 import categoriesRoutes from './routes/categories.routes.js'
 import tagsRoutes from './routes/tags.routes.js'
 import brandsRoutes from './routes/brands.routes.js'
+import sizeOptionsRoutes from './routes/sizeOptions.routes.js'
 import productsRoutes from './routes/products.routes.js'
 import variantsRoutes from './routes/variants.routes.js'
 import uploadRoutes from './routes/upload.routes.js'
@@ -87,6 +88,7 @@ app.use('/api/customers', customersRoutes)
 app.use('/api/categories', categoriesRoutes)
 app.use('/api/tags', tagsRoutes)
 app.use('/api/brands', brandsRoutes)
+app.use('/api/size-options', sizeOptionsRoutes)
 app.use('/api/products', productsRoutes)
 app.use('/api/variants', variantsRoutes)
 app.use('/api/uploads', uploadRoutes)
